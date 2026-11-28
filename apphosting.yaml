@@ -15,8 +15,10 @@ env:
   - variable: VITE_FIREBASE_PROJECT_ID
     value: golden-care-d4863
     availability: [BUILD]
+  # OAuth handler domain, not the app host. App Hosting custom domains return
+  # 404 for /__/auth/handler, so Google sign-in must use Firebase's subdomain.
   - variable: VITE_FIREBASE_AUTH_DOMAIN
-    value: goldencares.in
+    value: golden-care-d4863.firebaseapp.com
     availability: [BUILD]
   - variable: VITE_FIREBASE_STORAGE_BUCKET
     value: golden-care-d4863.firebasestorage.app

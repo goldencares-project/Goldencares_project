@@ -9,7 +9,8 @@ The web app is now built for **Node on Firebase App Hosting** in the same Fireba
 - Successful rollout/build: `build-2026-11-28-001` (CLI local-source deploy; commit `084e508`).
 - Custom domains `goldencares.in` and `www.goldencares.in` are connected to `goldencares-web` (HOST_ACTIVE / OWNERSHIP_ACTIVE / CERT_ACTIVE). Both return HTTP 200 and serve this TanStack app.
 - DNS now has unproxied A `35.219.201.42` on the apex and `www`, matching `fah-claim` TXT records `00b-02-ea0fdbd6-4d08-4055-9dde-dcb7eb3b3e5a` and `00b-02-b18fcd04-8993-43cc-afc5-e223434cdb89`, plus the shared ACME CNAME `_acme-challenge_6m5myh6aqk7vp2ch.goldencares.in` → `31bd18a0-09b2-480c-85f8-fb73917aef26.10.authorize.certificatemanager.goog.`.
-- Firebase Auth: Phone sign-in was already enabled; authorized domains include the hosted.app URL and both custom domains. Sign-in was verified from `https://goldencares.in/` and `https://www.goldencares.in/`.
+- Firebase Auth: Phone sign-in was already enabled; authorized domains include the hosted.app URL and both custom domains. Email/password sign-in was verified from `https://goldencares.in/` and `https://www.goldencares.in/`.
+- `authDomain` must stay `golden-care-d4863.firebaseapp.com` in both `apphosting.yaml` (`VITE_FIREBASE_AUTH_DOMAIN`) and the `firebaseClient.js` fallback. App Hosting custom domains serve the app but return 404 for `/__/auth/handler`, which Google sign-in needs as its OAuth redirect target. The custom domains remain in Firebase Auth's authorized domains; only the OAuth handler domain is the Firebase subdomain.
 - Backend callables and rules deployed from `Golden-Cares-App` `fb9a6a7`: activation (3), KYC (5), payment (3), booking feed/pick (2), `cleanupExpiredPayments`, plus Firestore and Storage rules/indexes.
 - Local re-deploy command: `firebase deploy --only apphosting --project golden-care-d4863 --force` (uses `firebase.json` + `apphosting.yaml` in this directory).
 

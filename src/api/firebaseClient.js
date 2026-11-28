@@ -1,6 +1,7 @@
 // Firebase (web) client for `realf` — backend = original `Golden-Cares-App` project.
 // Source of truth: ~/code room/Golden-Cares-App/lib/firebase_options.dart + production_instances.dart
-//   projectId golden-care-d4863, authDomain goldencares.in,
+//   projectId golden-care-d4863,
+//   authDomain golden-care-d4863.firebaseapp.com (OAuth handler; NOT the app host),
 //   storageBucket golden-care-d4863.firebasestorage.app,
 //   Firestore named database `production-mumbai`, Cloud Functions region `asia-south1`.
 // Nothing Base44 here. Override per-env with VITE_FIREBASE_*.
@@ -23,7 +24,11 @@ export const firebaseConfig = {
   appId: env("VITE_FIREBASE_APP_ID", "1:143097198020:web:1bfefba8807c95495b2091"),
   messagingSenderId: env("VITE_FIREBASE_MESSAGING_SENDER_ID", "143097198020"),
   projectId: env("VITE_FIREBASE_PROJECT_ID", "golden-care-d4863"),
-  authDomain: env("VITE_FIREBASE_AUTH_DOMAIN", "goldencares.in"),
+  // Google/Apple/etc. OAuth redirects MUST land on Firebase's hosted handler.
+  // App Hosting custom domains answer /__/auth/handler with 404, so pointing
+  // authDomain at goldencares.in breaks Google sign-in even though the domain
+  // is an authorized Firebase domain. Keep the default Firebase subdomain here.
+  authDomain: env("VITE_FIREBASE_AUTH_DOMAIN", "golden-care-d4863.firebaseapp.com"),
   storageBucket: env("VITE_FIREBASE_STORAGE_BUCKET", "golden-care-d4863.firebasestorage.app"),
   measurementId: env("VITE_FIREBASE_MEASUREMENT_ID", "G-1E46FR6MEM"),
 };
