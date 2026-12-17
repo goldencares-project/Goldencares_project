@@ -44,7 +44,7 @@ function JoinPage() {
       <PageHero
         eyebrow="Join as a caregiver"
         title="Good company is a skill. If you have it, we would like to meet you."
-        intro="GoldenCares companions are patient, dependable people who genuinely enjoy older people's company. Apply below and we will call you for a short conversation."
+        intro="GoldenCares companions are patient, dependable people who genuinely enjoy older people's company. Create your caregiver account below, verify your email and mobile number, and complete Aadhaar e-KYC."
         aside={
           <Image
             src={IMAGES.digital}
@@ -58,9 +58,9 @@ function JoinPage() {
         <div className="grid gap-10 lg:grid-cols-[1.3fr_0.7fr] lg:items-start">
           <div>
             <Reveal>
-              <h2 className="font-heading text-[1.9rem] leading-tight text-foreground">Apply to join the team</h2>
+              <h2 className="font-heading text-[1.9rem] leading-tight text-foreground">Create your caregiver account</h2>
               <p className="mt-2 max-w-xl text-[0.95rem] leading-relaxed text-muted-foreground">
-                Fields marked with nothing are optional — we only need your name, phone and city to start.
+                Fill in your details below to start onboarding. Next, you&apos;ll verify your email and mobile number, then complete Aadhaar e-KYC.
               </p>
             </Reveal>
             <div className="mt-7">

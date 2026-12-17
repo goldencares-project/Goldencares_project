@@ -1,6 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { ArrowRight, CheckCircle2, Smartphone } from "lucide-react";
+import { toast } from "sonner";
 import { base44 } from "@/api/base44Client";
 import { CaregiverKycGate } from "@/components/caregiver/CaregiverKycGate";
 
@@ -113,10 +114,18 @@ function CaregiverPage() {
             </p>
           ) : null}
           <div className="mt-6 flex flex-wrap items-center gap-3">
-            <span className="inline-flex items-center gap-2 rounded-full bg-primary px-5 py-2.5 text-[0.88rem] font-semibold text-primary-foreground">
+            <button
+              type="button"
+              onClick={() =>
+                toast("Coming soon", {
+                  description: "The GoldenCares Caregiver Android app is launching soon.",
+                })
+              }
+              className="inline-flex items-center gap-2 rounded-full bg-primary px-5 py-2.5 text-[0.88rem] font-semibold text-primary-foreground transition hover:bg-primary/90"
+            >
               <Smartphone className="h-4 w-4" />
               Download GoldenCares Caregiver App
-            </span>
+            </button>
             <Link
               to="/account"
               className="inline-flex items-center gap-2 rounded-full border border-border bg-background px-5 py-2.5 text-[0.88rem] font-semibold text-foreground hover:border-primary/40"

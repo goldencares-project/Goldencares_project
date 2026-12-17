@@ -1,8 +1,10 @@
 import { useState } from "react";
+import { Link } from "@tanstack/react-router";
 import { toast } from "sonner";
 import { ArrowRight, Loader2 } from "lucide-react";
 import { base44 } from "@/api/base44Client";
 import { GoogleButton, OrDivider } from "@/components/auth/parts";
+import { useAuth } from "@/lib/AuthContext";
 import { signUpWithEmail } from "@/lib/authMfa";
 import { normalizePhoneInput } from "@/lib/activation";
 import { CITIES } from "@/lib/site";
@@ -16,6 +18,7 @@ const EXPERIENCE_OPTIONS = [
 ];
 
 export default function CaregiverForm() {
+  const { user, isAuthenticated } = useAuth();
   const [form, setForm] = useState({
     full_name: "",
     phone: "",
@@ -124,6 +127,28 @@ export default function CaregiverForm() {
     }
   }
 
+  if (isAuthenticated && user) {
+    const isCaregiver = user.role === "caregiver";
+    return (
+      <div className="rounded-[2rem] border border-border bg-card p-6 sm:p-8">
+        <h3 className="font-heading text-[1.5rem] text-foreground">You&apos;re already signed in</h3>
+        <p className="mt-2 text-[0.92rem] leading-relaxed text-muted-foreground">
+          {isCaregiver
+            ? "Continue your caregiver verification and KYC from your onboarding page."
+            : `Signed in as ${user.email || "your account"}. Caregiver onboarding requires a caregiver account.`}
+        </p>
+        <div className="mt-5 flex flex-wrap gap-3">
+          <Link
+            to={isCaregiver ? "/caregiver" : "/account"}
+            className="inline-flex items-center gap-2 rounded-full bg-primary px-5 py-2.5 text-[0.88rem] font-semibold text-primary-foreground transition hover:bg-primary/90"
+          >
+            {isCaregiver ? "Continue onboarding" : "Go to my account"} <ArrowRight className="h-4 w-4" />
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="rounded-[2rem] border border-border bg-card p-6 sm:p-8">
       <GoogleButton returnTo="/caregiver" role="caregiver" onError={setError} />
@@ -169,7 +194,7 @@ export default function CaregiverForm() {
             </select>
           </div>
           <div>
-            <label htmlFor="c-lang" className="label-strong">Languages you speak</label>
+            <label htmlFor="c-lang" className="label-strong">Languages you speak <span className="font-normal text-muted-foreground">(optional)</span></label>
             <input
               id="c-lang"
               value={form.languages}
@@ -179,7 +204,7 @@ export default function CaregiverForm() {
             />
           </div>
           <div className="sm:col-span-2">
-            <label htmlFor="c-avail" className="label-strong">When are you usually free?</label>
+            <label htmlFor="c-avail" className="label-strong">When are you usually free? <span className="font-normal text-muted-foreground">(optional)</span></label>
             <input
               id="c-avail"
               value={form.availability}
@@ -189,7 +214,7 @@ export default function CaregiverForm() {
             />
           </div>
           <div className="sm:col-span-2">
-            <label htmlFor="c-msg" className="label-strong">Tell us about yourself</label>
+            <label htmlFor="c-msg" className="label-strong">Tell us about yourself <span className="font-normal text-muted-foreground">(optional)</span></label>
             <textarea
               id="c-msg"
               rows={3}
