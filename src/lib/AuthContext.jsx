@@ -16,6 +16,11 @@ export const authQuery = queryOptions({
   queryKey: ["auth", "me"],
   queryFn: async () => {
     if (isDevelopmentSession()) return { user: DEMO_USER, error: null };
+    // Firebase restores session ASYNCHRONOUSLY: wait for auth to settle before checking `currentUser`.
+    // (`hasToken()` synchronously returns `auth.currentUser`, which is `null` on first render.)
+    const authClient = (await import("@/api/firebaseClient")).auth();
+    try { await authClient.authStateReady(); } catch { /* ignore */ }
+    try { await (await import("firebase/auth")).getRedirectResult(authClient).catch(() => null); } catch { /* ignore */ }
     // No token means no session; /me could only answer 401.
     if (!base44.auth.hasToken()) return { user: null, error: null };
     try {
@@ -50,14 +55,22 @@ export function AuthProvider({ children }) {
       isLoadingAuth: isPending,
       authError: data?.error ?? (error ? { type: "unknown", message: error.message ?? "Failed to load session" } : null),
       refresh: () => queryClient.fetchQuery({ ...authQuery, staleTime: 0 }),
-      logout: () => {
+      // Family and caregiver sessions always end on the public home page,
+      // never on a member-only screen after the token has been cleared.
+      logout: async () => {
         queryClient.setQueryData(authQuery.queryKey, { user: null, error: null });
         if (isDevelopmentSession()) {
           window.localStorage.removeItem(DEV_AUTH_STORAGE_KEY);
-          window.location.assign("/login");
+          window.location.assign("/");
           return;
         }
-        base44.auth.logout(window.location.origin);
+        try {
+          await base44.auth.logout();
+        } catch {
+          // Even if Firebase sign-out fails, do not strand the user behind a
+          // stale client-only session — the hard navigation reloads auth state.
+        }
+        window.location.assign("/");
       },
       // Full-page sign-in: /login with the current page as the way back. A hard
       // navigation on purpose — on an app served behind the platform login the

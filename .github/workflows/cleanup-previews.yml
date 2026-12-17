@@ -1,0 +1,47 @@
+name: Cleanup Expired PR Previews
+
+on:
+  schedule:
+    - cron: "0 */6 * * *"
+  workflow_dispatch:
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Authenticate to GCP
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - name: Remove preview tags older than 20 hours
+        run: |
+          gcloud config set project golden-care-d4863
+          SERVICE_JSON=$(gcloud run services describe goldencares-web-preview --region asia-southeast1 --format json 2>/dev/null || echo "{}")
+          REVISIONS_JSON=$(gcloud run revisions list --service goldencares-web-preview --region asia-southeast1 --format json 2>/dev/null || echo "[]")
+
+          EXPIRED_TAGS=$(node -e '
+            const svc = JSON.parse(process.argv[1] || "{}");
+            const revs = JSON.parse(process.argv[2] || "[]");
+            const cutoff = Date.now() - 20 * 60 * 60 * 1000;
+            const revTime = new Map(revs.map((r) => [r.metadata?.name, Date.parse(r.metadata?.creationTimestamp || "")]));
+            const expired = [];
+            for (const t of svc.status?.traffic || []) {
+              if (!t.tag || !t.tag.startsWith("pr-")) continue;
+              const ts = revTime.get(t.revisionName);
+              if (ts && ts < cutoff) expired.push(t.tag);
+            }
+            console.log(expired.join(","));
+          ' "$SERVICE_JSON" "$REVISIONS_JSON")
+
+          if [ -n "$EXPIRED_TAGS" ]; then
+            echo "Removing expired tags: $EXPIRED_TAGS"
+            gcloud run services update-traffic goldencares-web-preview \
+              --region asia-southeast1 \
+              --remove-tags "$EXPIRED_TAGS" \
+              --quiet
+          else
+            echo "No expired PR preview tags found."
+          fi

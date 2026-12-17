@@ -1,24 +1,31 @@
 import { Link } from "@tanstack/react-router";
 import { Clock, ShieldCheck } from "lucide-react";
 import { formatDate, formatDuration } from "@/lib/format";
-import { serviceBySlug } from "@/lib/services";
+import { getServicePriceInr, serviceBySlug } from "@/lib/serviceCatalog";
 import { CONTACT } from "@/lib/site";
-import { getVisitPriceInr } from "@/lib/payu";
 
 export default function BookingSummary({ form, steps, current, onJump }) {
   const service = serviceBySlug(form.service_slug);
+  const quote = getServicePriceInr(form.service_slug, form.duration_hours);
 
   const rows = [
     { label: "Service", value: service?.name || "Not chosen", step: 0 },
     { label: "Hours", value: formatDuration(form.duration_hours), step: 1 },
     {
       label: "Quote",
-      value: getVisitPriceInr(form.duration_hours) === null ? "Choose duration" : `₹${getVisitPriceInr(form.duration_hours)}`,
+      value: quote === null ? "Choose duration" : `₹${quote}`,
       step: 1,
     },
     {
-      label: "City",
+      label: "Address",
       value: form.city ? `${form.city}${form.address ? ` · ${form.address}` : ""}` : "Not chosen",
+      step: 2,
+    },
+    {
+      label: "Senior",
+      value: form.elderName
+        ? `${form.elderName}${form.elderGender ? ` · ${form.elderGender}` : ""}${form.elderAge ? ` · ${form.elderAge} yrs` : ""}`
+        : "Not added",
       step: 2,
     },
     {
@@ -26,13 +33,23 @@ export default function BookingSummary({ form, steps, current, onJump }) {
       value: `${formatDate(form.preferred_date)}${form.preferred_time ? ` · ${form.preferred_time}` : ""}`,
       step: 3,
     },
-    { label: "Contact", value: form.phone || "Not added", step: 4 },
+    { label: "Contact", value: form.phone || "Not added", step: 2 },
+    {
+      label: "Payment",
+      value:
+        form.payment_method === "cod"
+          ? "Cash on delivery"
+          : form.payment_method === "online"
+            ? "Pay online"
+            : "Not chosen",
+      step: 4,
+    },
   ];
 
   return (
     <aside className="rounded-[1.75rem] border border-border bg-card p-6 lg:sticky lg:top-32">
       <h2 className="font-heading text-[1.3rem] text-foreground">Your request</h2>
-      <p className="mt-1 text-[0.82rem] text-muted-foreground">Pay securely only if you choose to.</p>
+      <p className="mt-1 text-[0.82rem] text-muted-foreground">Online payment is required to place your request.</p>
 
       <dl className="mt-5 space-y-3">
         {rows.map((row) => (

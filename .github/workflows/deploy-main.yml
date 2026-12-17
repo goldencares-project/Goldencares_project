@@ -1,0 +1,51 @@
+name: Deploy Production (main)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      VITE_FIREBASE_PROJECT_ID: golden-care-d4863
+      VITE_FIREBASE_AUTH_DOMAIN: golden-care-d4863.firebaseapp.com
+      VITE_FIREBASE_STORAGE_BUCKET: golden-care-d4863.firebasestorage.app
+      VITE_FIREBASE_APP_ID: 1:143097198020:web:1bfefba8807c95495b2091
+      VITE_FIREBASE_MESSAGING_SENDER_ID: "143097198020"
+      VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        run: |
+          npm ci
+          npm ci --prefix functions
+
+      - name: Lint, test, and build
+        run: |
+          npm run lint
+          npm test
+          npm run build
+
+      - name: Authenticate to GCP
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+
+      - name: Deploy App Hosting, Functions, and Firestore
+        run: npx --yes firebase-tools@15 deploy --only apphosting,functions,firestore --project golden-care-d4863 --non-interactive

@@ -1,66 +1,144 @@
 import { Link } from "@tanstack/react-router";
-import { ArrowRight, Check, Clock, PhoneCall } from "lucide-react";
+import { ArrowRight, Banknote, Check, Clock, Loader2, Lock, PhoneCall } from "lucide-react";
+import { useEffect, useState } from "react";
+import { base44 } from "@/api/base44Client";
 import { formatDate, formatDuration } from "@/lib/format";
-import { serviceBySlug } from "@/lib/services";
+import { openRazorpayCheckout, paymentErrorMessage } from "@/lib/razorpay";
+import { getServicePriceInr, serviceBySlug } from "@/lib/serviceCatalog";
 import { CONTACT } from "@/lib/site";
-import { getVisitPriceInr } from "@/lib/payu";
-import { useState } from "react";
 
-export default function BookingConfirmed({ form, isAuthenticated, bookingId, paymentToken, onReset }) {
+const PAYING_STATES = new Set(["starting", "awaiting", "verifying"]);
+
+export default function BookingConfirmed({
+  form,
+  isAuthenticated,
+  bookingId,
+  bookingDraft,
+  paymentMethod,
+  onReset,
+}) {
   const service = serviceBySlug(form.service_slug);
-  const [checkout, setCheckout] = useState(null);
-  const [paymentError, setPaymentError] = useState("");
-  const [paying, setPaying] = useState(false);
-  const amountInr = getVisitPriceInr(form.duration_hours);
+  const [paymentState, setPaymentState] = useState("idle");
+  const [paymentMessage, setPaymentMessage] = useState("");
+  const [transactionId, setTransactionId] = useState("");
+  const amountInr = getServicePriceInr(form.service_slug, form.duration_hours);
+  const isCod = paymentMethod === "cod";
+  const paying = PAYING_STATES.has(paymentState);
+  const paid = paymentState === "success";
+
+  useEffect(() => {
+    if (!isCod && amountInr === null) {
+      setPaymentMessage("We could not confirm the price for this service. Please contact support before paying.");
+    }
+  }, [amountInr, isCod]);
 
   async function beginPayment() {
-    setPaying(true);
-    setPaymentError("");
+    if (!amountInr) {
+      setPaymentMessage("We could not confirm the price for this service. Please contact support before paying.");
+      return;
+    }
+    setPaymentState("starting");
+    setPaymentMessage("");
     try {
-      const response = await fetch("/api/payu/checkout", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ bookingId, token: paymentToken }),
+      const order = await base44.functions.invoke("createRazorpayOrder", {
+        bookingId,
+        // No bookings/{id} exists yet. The callable validates this draft and
+        // keeps it inside the private transaction until payment succeeds.
+        booking: bookingDraft,
       });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "We could not start the payment.");
-      if (!["https://test.payu.in/_payment", "https://secure.payu.in/_payment"].includes(data.action)) {
-        throw new Error("The payment service returned an invalid checkout destination.");
+      if (!order?.orderId || !order?.keyId || !Number.isFinite(Number(order.amount))) {
+        throw new Error("The payment service returned an incomplete order. Please try again.");
       }
-      setCheckout(data);
-      try {
-        sessionStorage.setItem(
-          `goldencares-payment-${data.attemptId}`,
-          JSON.stringify({ bookingId, token: paymentToken }),
-        );
-      } catch {
-        setPaymentError("Your browser cannot save a retry session. You can still continue to PayU.");
-      }
+      setTransactionId(order.transactionId || "");
+      setPaymentState("awaiting");
+
+      await openRazorpayCheckout({
+        keyId: order.keyId,
+        orderId: order.orderId,
+        amountPaise: order.amount,
+        description: `${service?.name || form.service_name || "Companion visit"} · ${formatDuration(form.duration_hours)}`,
+        customerName: form.full_name,
+        email: form.email,
+        phone: form.phone,
+        onDismiss: () => {
+          setPaymentState("idle");
+          setPaymentMessage("Payment was cancelled. Your request has not been placed yet — you can try again whenever you are ready.");
+        },
+        onFailure: (message) => {
+          setPaymentState("error");
+          setPaymentMessage(message || "Payment failed. Please try again.");
+        },
+        onSuccess: async ({ paymentId, orderId, signature }) => {
+          if (!paymentId || !signature) {
+            setPaymentState("error");
+            setPaymentMessage("Razorpay did not return a payment signature. Please contact support with your booking details.");
+            return;
+          }
+          setPaymentState("verifying");
+          setPaymentMessage("");
+          try {
+            const result = await base44.functions.invoke("verifyRazorpayPayment", {
+              transactionId: order.transactionId,
+              orderId,
+              paymentId,
+              signature,
+            });
+            if (result?.success) {
+              setPaymentState("success");
+              setPaymentMessage(result.message || "Payment verified. Your booking is confirmed.");
+            } else {
+              setPaymentState("error");
+              setPaymentMessage("We could not verify this payment. Please contact support with your booking details.");
+            }
+          } catch (error) {
+            setPaymentState("error");
+            setPaymentMessage(
+              "Razorpay received your payment, but we could not verify it automatically. Please contact support with your booking details so we can confirm it manually."
+            );
+          }
+        },
+      });
     } catch (error) {
-      setPaymentError(error.message || "We could not start the payment.");
-    } finally {
-      setPaying(false);
+      setPaymentState("error");
+      setPaymentMessage(paymentErrorMessage(error));
     }
   }
 
   return (
-    <div className="rounded-[2rem] border border-border bg-card p-6 sm:p-9">
+    <div data-booking-id={bookingId} className="rounded-[2rem] border border-border bg-card p-6 sm:p-9">
       <span className="grid h-14 w-14 place-items-center rounded-full bg-primary text-primary-foreground">
         <Check className="h-6 w-6" />
       </span>
       <h1 className="mt-6 font-heading text-[2rem] leading-tight text-foreground sm:text-[2.4rem]">
-        Thank you, {form.full_name.split(" ")[0]}.
+        {paid ? "Thank you" : "One last step"}, {form.full_name.split(" ")[0]}.
       </h1>
       <p className="mt-3 max-w-lg text-[1rem] leading-relaxed text-muted-foreground">
-        Your request is with our team. We will call {form.phone} to confirm the companion and time — usually
-        within a couple of hours during {CONTACT.hours.toLowerCase()}.
+        {paid ? (
+          <>
+            Payment received. Your request is now with our team. We will call {form.phone} to confirm the
+            companion and timing — usually within a couple of hours, {CONTACT.hours.toLowerCase()}.
+          </>
+        ) : (
+          <>
+            Your visit details are ready. Pay the quoted amount below to place your request. We will call{" "}
+            {form.phone} to confirm the companion and timing only after payment succeeds.
+          </>
+        )}
       </p>
 
       <div className="mt-6 rounded-[1.5rem] border border-border bg-background p-5">
         <dl className="space-y-3 text-[0.92rem]">
           <div className="flex justify-between gap-4">
             <dt className="text-muted-foreground">Quoted price</dt>
-            <dd className="text-right font-semibold text-foreground">₹{amountInr}</dd>
+            <dd className="text-right font-semibold text-foreground">
+              {amountInr === null ? "See quote in booking" : `₹${amountInr}`}
+            </dd>
+          </div>
+          <div className="flex justify-between gap-4">
+            <dt className="text-muted-foreground">Payment method</dt>
+            <dd className="text-right font-medium text-foreground">
+              {isCod ? "Cash on delivery" : "Online · Razorpay"}
+            </dd>
           </div>
           <div className="flex justify-between gap-4">
             <dt className="text-muted-foreground">Service</dt>
@@ -78,6 +156,14 @@ export default function BookingConfirmed({ form, isAuthenticated, bookingId, pay
             </dd>
           </div>
           <div className="flex justify-between gap-4">
+            <dt className="text-muted-foreground">Senior</dt>
+            <dd className="text-right font-medium text-foreground">
+              {form.elderName || "—"}
+              {form.elderGender ? ` · ${form.elderGender}` : ""}
+              {form.elderAge ? ` · ${form.elderAge} years` : ""}
+            </dd>
+          </div>
+          <div className="flex justify-between gap-4">
             <dt className="text-muted-foreground">When</dt>
             <dd className="text-right font-medium text-foreground">
               {formatDate(form.preferred_date)}
@@ -91,42 +177,67 @@ export default function BookingConfirmed({ form, isAuthenticated, bookingId, pay
         </dl>
       </div>
 
-      <div className="mt-6 rounded-xl border border-primary/20 bg-primary/5 p-4">
-        <p className="text-[0.9rem] font-semibold text-foreground">Pay securely with PayU</p>
-        <p className="mt-1 text-[0.82rem] leading-relaxed text-muted-foreground">
-          This request is not yet a confirmed visit. You can pay the quoted ₹{amountInr} now; our team will still
-          call to confirm availability and timing.
-        </p>
-        {paymentError ? (
-          <p role="alert" className="mt-3 text-[0.85rem] text-destructive">{paymentError}</p>
-        ) : null}
-        {checkout ? (
-          <form action={checkout.action} method="post" className="mt-4">
-            {Object.entries(checkout.fields).map(([name, value]) => (
-              <input key={name} type="hidden" name={name} value={value} />
-            ))}
+      {isCod ? (
+        <div className="mt-6 rounded-xl border border-primary/20 bg-primary/5 p-4">
+          <p className="inline-flex items-center gap-2 text-[0.9rem] font-semibold text-foreground">
+            <Banknote className="h-4 w-4 text-primary" /> Pay ₹{amountInr ?? "the quoted amount"} at the visit
+          </p>
+          <p className="mt-1 text-[0.82rem] leading-relaxed text-muted-foreground">
+            You’ve chosen cash on delivery. Please keep the quoted amount ready and pay the companion after the
+            visit is complete. No online payment is needed.
+          </p>
+          <p className="mt-2 text-[0.8rem] text-muted-foreground">
+            Our team will still call {form.phone} to confirm the companion and timing.
+          </p>
+        </div>
+      ) : (
+        <div className="mt-6 rounded-xl border border-primary/20 bg-primary/5 p-4">
+          <p className="inline-flex items-center gap-2 text-[0.9rem] font-semibold text-foreground">
+            <Lock className="h-4 w-4 text-primary" /> Pay securely with Razorpay
+          </p>
+          <p className="mt-1 text-[0.82rem] leading-relaxed text-muted-foreground">
+            {paid
+              ? "Payment received. Your request has been placed and our team will call to confirm the companion before the visit."
+              : "Your request has not been placed yet. Pay the quoted amount now; our team will call to confirm availability and timing only after payment succeeds."}
+          </p>
+
+          {paymentMessage ? (
+            <p role="status" className={`mt-3 text-[0.85rem] ${paymentState === "error" ? "text-destructive" : "text-foreground"}`}>
+              {paymentMessage}
+            </p>
+          ) : null}
+
+          {transactionId && paymentState === "error" ? (
+            <p className="mt-2 text-[0.78rem] text-muted-foreground">Payment reference: {transactionId}</p>
+          ) : null}
+
+          {paymentState === "success" ? (
+            <div className="mt-4 inline-flex items-center gap-2 rounded-full bg-primary px-5 py-2.5 text-[0.88rem] font-semibold text-primary-foreground">
+              <Check className="h-4 w-4" /> Payment confirmed
+            </div>
+          ) : (
             <button
-              type="submit"
-              className="inline-flex items-center justify-center rounded-full bg-primary px-6 py-3 text-[0.9rem] font-semibold text-primary-foreground"
+              type="button"
+              onClick={beginPayment}
+              disabled={paying || amountInr === null}
+              className="mt-4 inline-flex items-center justify-center gap-2 rounded-full bg-primary px-6 py-3 text-[0.9rem] font-semibold text-primary-foreground disabled:cursor-not-allowed disabled:opacity-70"
             >
-              Continue to PayU
+              {paying ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  {paymentState === "verifying" ? "Verifying payment…" : "Opening secure checkout…"}
+                </>
+              ) : (
+                `Pay ${amountInr === null ? "" : `₹${amountInr} `}securely`
+              )}
             </button>
-          </form>
-        ) : (
-          <button
-            type="button"
-            onClick={beginPayment}
-            disabled={paying}
-            className="mt-4 inline-flex items-center justify-center rounded-full bg-primary px-6 py-3 text-[0.9rem] font-semibold text-primary-foreground disabled:cursor-not-allowed disabled:opacity-70"
-          >
-            {paying ? "Preparing secure payment…" : `Pay ₹${amountInr} securely`}
-          </button>
-        )}
-      </div>
+          )}
+        </div>
+      )}
 
       <div className="mt-6 grid gap-3 sm:grid-cols-2">
         {[
-          { icon: PhoneCall, title: "We call you", text: "To confirm the companion and the visit details." },
+          { icon: PhoneCall, title: "We call you", text: "After payment succeeds, to confirm the companion and visit details." },
           { icon: Clock, title: "The visit happens", text: "On time, for the hours you booked, as agreed." },
         ].map(({ icon: Icon, title, text }) => (
           <div key={title} className="rounded-xl border border-border p-4">

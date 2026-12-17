@@ -3,12 +3,13 @@ import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/s
 import { ArrowRight, LogOut, Menu } from "lucide-react";
 import { useAuth } from "@/lib/AuthContext";
 import { CONTACT, NAV } from "@/lib/site";
-import { services } from "@/lib/services";
+import { useLiveServices } from "@/lib/serviceCatalog";
 import Brand from "./Brand";
 import { CallAction, EmailAction, WhatsAppAction } from "./ContactActions";
 
 export default function MobileNav() {
   const { isAuthenticated, user, logout } = useAuth();
+  const { services } = useLiveServices();
 
   return (
     <Sheet>
@@ -72,12 +73,21 @@ export default function MobileNav() {
 
             {isAuthenticated ? (
               <div className="grid grid-cols-2 gap-2 border-t border-border pt-4">
-                <Link
-                  to="/account"
-                  className="rounded-full border border-border px-4 py-3 text-center text-[0.85rem] font-semibold text-foreground"
-                >
-                  My bookings
-                </Link>
+                {user?.role === "caregiver" ? (
+                  <Link
+                    to="/caregiver"
+                    className="col-span-2 rounded-full bg-primary px-4 py-3 text-center text-[0.85rem] font-semibold text-primary-foreground"
+                  >
+                    Caregiver panel
+                  </Link>
+                ) : (
+                  <Link
+                    to="/account"
+                    className="rounded-full border border-border px-4 py-3 text-center text-[0.85rem] font-semibold text-foreground"
+                  >
+                    My bookings
+                  </Link>
+                )}
                 <button
                   type="button"
                   onClick={() => logout()}
@@ -87,7 +97,7 @@ export default function MobileNav() {
                 </button>
                 {user?.role === "admin" ? (
                   <Link
-                    to="/admin"
+                    to="/admin/dashboard"
                     className="col-span-2 rounded-full bg-secondary px-4 py-3 text-center text-[0.85rem] font-semibold text-primary"
                   >
                     Team view
