@@ -56,13 +56,22 @@ jobs:
         run: |
           TAG="pr-${{ github.event.pull_request.number }}"
           gcloud config set project golden-care-d4863
-          cp Dockerfile.preview Dockerfile
+
+          mkdir -p _preview_ctx
+          cp Dockerfile.preview _preview_ctx/Dockerfile
+          cp -r .output _preview_ctx/.output
+
+          TRAFFIC_FLAG=""
+          if gcloud run services describe goldencares-web-preview --region asia-southeast1 >/dev/null 2>&1; then
+            TRAFFIC_FLAG="--no-traffic"
+          fi
+
           gcloud run deploy goldencares-web-preview \
-            --source . \
+            --source _preview_ctx \
             --region asia-southeast1 \
             --platform managed \
             --allow-unauthenticated \
-            --no-traffic \
+            $TRAFFIC_FLAG \
             --tag "$TAG" \
             --memory 512Mi \
             --cpu 1 \
