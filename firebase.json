@@ -13,5 +13,23 @@
       "test-results",
       "playwright-report"
     ]
+  },
+  "firestore": {
+    "database": "production-mumbai",
+    "rules": "firestore.rules",
+    "indexes": "firestore.indexes.json"
+  },
+  "functions": [
+    {
+      "source": "functions",
+      "codebase": "default",
+      "ignore": [
+        "node_modules",
+        ".git"
+      ]
+    }
+  ],
+  "storage": {
+    "rules": "storage.rules"
   }
 }

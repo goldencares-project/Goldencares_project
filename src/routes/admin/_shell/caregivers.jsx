@@ -36,7 +36,7 @@ function CaregiversPage() {
   const [selected, setSelected] = useState(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
-  const [onlyPending, setOnlyPending] = useState(false);
+  const [kycFilter, setKycFilter] = useState("all");
   const [kycDetail, setKycDetail] = useState(null);
   const [kycBusy, setKycBusy] = useState(false);
 
@@ -51,7 +51,23 @@ function CaregiversPage() {
       .catch(() => { if (active) setKycDetail(null); });
     return () => { active = false; };
   }, [selected?.id]);
-  const rows = onlyPending ? list.rows.filter((row) => !row.isApproved) : list.rows;
+
+  function getKycStatus(row) {
+    if (row?.kyc?.status) return row.kyc.status;
+    return row?.isApproved ? "verified" : "not_started";
+  }
+
+  function getActivationStatus(row) {
+    const act = row?.activation;
+    if (!act || act.complete === true) return "active";
+    if (act.emailVerified || act.phoneVerified) return "pending";
+    return "not_started";
+  }
+
+  const rows = list.rows.filter((row) => {
+    if (kycFilter === "all") return true;
+    return getKycStatus(row) === kycFilter;
+  });
 
   async function save() {
     if (!selected) return;
@@ -71,24 +87,6 @@ function CaregiversPage() {
       }
       await adminCall("adminUpdateServicePersonnel", { personnelId: selected.id, updates });
       setMessage("Caregiver updated.");
-      list.reload();
-    } catch (err) {
-      setMessage(adminErrorMessage(err));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function toggleApproval() {
-    if (!selected) return;
-    setBusy(true);
-    setMessage("");
-    try {
-      await adminCall("adminApproveCaregiver", {
-        caregiverId: selected.id,
-        approved: !selected.isApproved,
-      });
-      setSelected({ ...selected, isApproved: !selected.isApproved });
       list.reload();
     } catch (err) {
       setMessage(adminErrorMessage(err));
@@ -139,16 +137,32 @@ function CaregiversPage() {
     { key: "city", label: "City", render: (row) => row.city || "—" },
     { key: "experience", label: "Experience", render: (row) => row.experienceYears ? `${row.experienceYears} yrs` : "—" },
     { key: "rating", label: "Rating", render: (row) => row.rating ? Number(row.rating).toFixed(1) : "—" },
-    { key: "kyc", label: "KYC", render: (row) => <AdminBadge status={row.isApproved ? "approved" : "pending"} /> },
+    { key: "activation", label: "Activation", render: (row) => <AdminBadge status={getActivationStatus(row)} /> },
+    { key: "kyc", label: "KYC", render: (row) => <AdminBadge status={getKycStatus(row)} /> },
     { key: "available", label: "Availability", render: (row) => <AdminBadge status={row.isAvailable ? "active" : "dismissed"} /> },
     { key: "joined", label: "Joined", render: (row) => formatDate(row.createdAt) },
   ];
 
+  const filterButtons = [
+    ["all", "All"],
+    ["needs_review", "Needs review"],
+    ["not_started", "Not started"],
+    ["verified", "Verified"],
+  ];
+
   return (
-    <AdminPage title="Caregivers" description="Review approvals, availability, profile details and performance.">
+    <AdminPage title="Caregivers" description="Review onboarding stages, KYC verification, availability, and profile details.">
       <AdminCard
         title={`${rows.length}${list.hasMore ? "+" : ""} caregivers`}
-        actions={<AdminButton variant={onlyPending ? "primary" : "secondary"} onClick={() => setOnlyPending((value) => !value)}>{onlyPending ? "Showing pending KYC" : "Show pending KYC"}</AdminButton>}
+        actions={
+          <div className="flex flex-wrap gap-1.5">
+            {filterButtons.map(([value, label]) => (
+              <AdminButton key={value} variant={kycFilter === value ? "primary" : "secondary"} onClick={() => setKycFilter(value)}>
+                {label}
+              </AdminButton>
+            ))}
+          </div>
+        }
       >
         <AdminError message={list.error} onRetry={list.reload} />
         {list.loading && list.rows.length === 0 ? <AdminLoading label="Loading caregivers…" /> : null}
@@ -162,7 +176,7 @@ function CaregiversPage() {
         wide
         title={selected?.name || selected?.id || "Caregiver"}
         description={`${selected?.city || "City not set"} · joined ${formatDate(selected?.createdAt)}`}
-        footer={<><AdminButton variant="secondary" onClick={() => setSelected(null)}>Close</AdminButton>{authz?.isPrimary ? <AdminButton variant="danger" loading={busy} onClick={deactivate}>Deactivate</AdminButton> : null}<AdminButton variant="secondary" loading={busy} onClick={toggleApproval}>{selected?.isApproved ? "Revoke KYC" : "Approve KYC"}</AdminButton><AdminButton loading={busy} onClick={save}>Save changes</AdminButton></>}
+        footer={<><AdminButton variant="secondary" onClick={() => setSelected(null)}>Close</AdminButton>{authz?.isPrimary ? <AdminButton variant="danger" loading={busy} onClick={deactivate}>Deactivate</AdminButton> : null}<AdminButton loading={busy} onClick={save}>Save changes</AdminButton></>}
       >
         {selected ? (
           <>
@@ -193,6 +207,16 @@ function CaregiversPage() {
               ) : null}
             </div>
             <div className="rounded-xl border border-border bg-background p-4 text-[0.82rem]">
+              <p className="label-strong">Onboarding &amp; Activation</p>
+              <p className="mt-1.5 text-muted-foreground">
+                Email: <strong>{!selected.activation || selected.activation.emailVerified ? "Verified" : "Pending"}</strong>
+                {" · "}
+                Phone: <strong>{!selected.activation || selected.activation.phoneVerified ? "Verified" : "Pending"}</strong>
+                {" · "}
+                Activation: <strong>{!selected.activation || selected.activation.complete ? "Complete" : "Incomplete"}</strong>
+              </p>
+            </div>
+            <div className="rounded-xl border border-border bg-background p-4 text-[0.82rem]">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="label-strong">KYC / masked Aadhaar</p>
                 {kycDetail?.documentUrl ? (
@@ -207,6 +231,13 @@ function CaregiversPage() {
                     Status: <strong>{String(kycDetail.status || "not_started").replaceAll("_", " ")}</strong>
                     {kycDetail.reviewReason ? <span className="text-destructive"> · {kycDetail.reviewReason}</span> : null}
                   </p>
+                  {kycDetail.consent ? (
+                    <p className="mt-1 text-muted-foreground">
+                      Consent: <strong>{kycDetail.consent.version || "recorded"}</strong> · accepted {formatDate(kycDetail.consent.acceptedAt)}
+                    </p>
+                  ) : (
+                    <p className="mt-1 text-muted-foreground">Consent: not recorded yet</p>
+                  )}
                   {kycDetail.extracted ? (
                     <p className="mt-1 text-muted-foreground">
                       {kycDetail.extracted.name} · DOB {kycDetail.extracted.dob || "—"} · {kycDetail.extracted.gender || "—"} · last 4 {kycDetail.extracted.aadhaarLast4 || "—"}
@@ -232,12 +263,6 @@ function CaregiversPage() {
                 <p className="mt-2 text-muted-foreground">No KYC documents submitted yet.</p>
               )}
             </div>
-            {selected.reviews ? (
-              <div className="rounded-xl border border-border bg-background p-4 text-[0.82rem]">
-                <p className="label-strong">Reviews</p>
-                <pre className="mt-2 max-h-40 overflow-auto text-[0.72rem] text-muted-foreground">{JSON.stringify(selected.reviews, null, 2)}</pre>
-              </div>
-            ) : null}
           </>
         ) : null}
       </AdminModal>

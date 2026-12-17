@@ -1,0 +1,397 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // Helper functions
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    
+    // "Verified" means the account's identity was proven at sign-in, NOT specifically
+    // that an email was confirmed. This app signs caregivers and families in with phone
+    // OTP (see AuthService.signInWithPhoneNumber), and a phone-auth token carries no
+    // `email_verified` claim at all. Reading that property directly raised a rules
+    // evaluation error for every phone user, denying reads of transactions, earnings and
+    // payoutRequests — i.e. the checkout and earnings screens. Use .get() with a default
+    // so a missing claim is false rather than an error, and accept a verified phone
+    // number as proof of identity in its own right.
+    function isVerified() {
+      return isAuthenticated() && (
+        request.auth.token.get('email_verified', false) == true
+        || request.auth.token.get('phone_number', null) != null
+      );
+    }
+    
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+    
+    function getUserData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    // New accounts carry an activation map (email + mobile OTP). Legacy accounts
+    // without the map stay usable. Only Cloud Functions may mutate activation.
+    function isActivationComplete() {
+      let activation = getUserData().get('activation', null);
+      return activation == null || activation.get('complete', false) == true;
+    }
+    
+    function isAdmin() {
+      return isAuthenticated() && (
+        // Use .get() with a default: reading `request.auth.token.admin` directly raises a
+        // rules evaluation error ("Property admin is undefined on object") for any user
+        // whose token lacks the custom claim, which is every non-admin. It still failed
+        // closed, but errored on each evaluation instead of cleanly returning false.
+        // Matches the .get('email', null) style already used below.
+        request.auth.token.get('admin', false) == true
+        || (
+          request.auth.token.get('email', null) != null
+          && exists(/databases/$(database)/documents/admin_role_users/$(request.auth.token.email.lower()))
+          && get(/databases/$(database)/documents/admin_role_users/$(request.auth.token.email.lower())).data.isActive == true
+        )
+      );
+    }
+
+    function _isAdminWriteAllowed() {
+      return isAdmin();
+    }
+
+    function _authEmail() {
+      return isAuthenticated() && request.auth.token.get('email', null) != null
+        ? request.auth.token.email.lower()
+        : null;
+    }
+
+    function _isPrimaryAdmin() {
+      let email = _authEmail();
+      // Single get() reused for both field checks, instead of two separate
+      // reads of the same admin_role_users doc (each billed as a read).
+      let adminRole = email != null && exists(/databases/$(database)/documents/admin_role_users/$(email))
+        ? get(/databases/$(database)/documents/admin_role_users/$(email)).data
+        : null;
+      return isAdmin() && email != null && (
+        // Seeded primary admins.
+        (adminRole != null && adminRole.isActive == true && adminRole.adminType == 'primary')
+        // Review fix #4: bootstrap parity with getAdminContext() in
+        // functions/src/admin.js — while the root admin's role doc has never
+        // been created (fresh or wiped collection), the callable layer still
+        // treats the root account as primary, so these rules must too,
+        // otherwise rules-protected paths diverge from callables. As soon as
+        // the doc EXISTS it is authoritative at BOTH layers: deactivating it
+        // revokes every privilege (the fallback requires absence).
+        || (email == 'admin@goldencares.in' && adminRole == null)
+      );
+    }
+
+    // --- Rules for Collections ---
+
+    // Users: Owners and Admins can read/write
+    // SECURITY FIX: Prevent privilege escalation — users cannot self-assign 'admin' role
+    match /users/{userId} {
+      allow create: if isAuthenticated()
+        && request.auth.uid == userId
+        && request.resource.data.role in ['family', 'caregiver']
+        && request.resource.data.role != 'admin';
+      // SECURITY FIX: caregivers no longer get a blanket read of every user
+      // doc (full PII of the whole customer base). Care-recipient contact
+      // details are served to ASSIGNED caregivers via the
+      // getCareRecipientContact callable, which verifies the assignment.
+      allow read: if isOwner(userId)
+        || isAdmin();
+      // Users may update their own profile, including emergencyContacts,
+      // but cannot change their role - nor self-edit server-managed
+      // vetting/verification fields: kyc.status (legacy), verificationStatus,
+      // isActive (its rules-protected successors), and isApproved (the
+      // admin-panel approval flag that gates booking eligibility - see
+      // isAdminApproved in src/caregiver_pool.js).
+      allow update: if isOwner(userId)
+        && request.resource.data.role == resource.data.role
+        && request.resource.data.get('activation', null) == resource.data.get('activation', null)
+        && request.resource.data.get('verificationStatus', '') == resource.data.get('verificationStatus', '')
+        && request.resource.data.get('isActive', true) == resource.data.get('isActive', true)
+        && request.resource.data.get('isApproved', false) == resource.data.get('isApproved', false)
+        && (!('kyc' in request.resource.data)
+            || request.resource.data.kyc.diff(resource.data.get('kyc', {}))
+                 .affectedKeys().hasOnly(['sessionStartedAt']));
+      allow update: if _isAdminWriteAllowed();
+      allow delete: if isVerified() && (isOwner(userId) || isAdmin());
+    }
+
+    // Bookings: Owners, assigned Personnel, and Admins. Caregivers browse the
+    // platform feed through the sanitized getPickOrders callable (job type +
+    // location only); full booking PII stays visible only after assignment.
+    match /bookings/{bookingId} {
+      allow read: if request.auth != null
+        && (
+          request.auth.uid == resource.data.userId
+          || request.auth.uid == resource.data.servicePersonnelId
+          || request.auth.uid == resource.data.caregiverId
+          || _isAdminWriteAllowed()
+        );
+
+  // Families may create a booking with either online payment pending or cash
+      // due at the visit. Using get() instead of getUserData() helper so we can
+      // check role without requiring email_verified (isVerified), which blocks
+      // unverified test users.
+      allow create: if request.auth != null
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'family'
+        && isActivationComplete()
+        && request.resource.data.get('payment_method', 'online') in ['online', 'cod']
+        && (
+          (request.resource.data.get('payment_method', 'online') == 'cod'
+            && request.resource.data.paymentStatus == 'cod')
+          || (request.resource.data.get('payment_method', 'online') == 'online'
+            && request.resource.data.paymentStatus == 'pending_payment')
+        )
+        && request.resource.data.userId == request.auth.uid;
+
+      // Family owner may assign a caregiver from client-side booking flow.
+      allow update: if request.auth != null
+        && request.auth.uid == resource.data.userId
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'servicePersonnelId',
+          'servicePersonnelName',
+          'updatedAt'
+        ]);
+
+      // Family owner may only perform cancellation-style updates from client.
+      allow update: if request.auth != null
+        && request.auth.uid == resource.data.userId
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status',
+          'cancelledAt',
+          'cancelledBy',
+          'updatedAt'
+        ]);
+
+      // Assigned caregiver or admin may perform operational updates.
+      allow update: if request.auth != null
+        && (
+          request.auth.uid == resource.data.servicePersonnelId
+          || request.auth.uid == resource.data.caregiverId
+          || _isAdminWriteAllowed()
+        )
+        && request.resource.data.status != 'expired'
+        && request.resource.data.paymentStatus != 'expired';
+
+      // Only the booking owner or admin may delete a booking.
+      allow delete: if isVerified()
+        && (request.auth.uid == resource.data.userId || isAdmin());
+    }
+
+  // Service Personnel: Everyone can read, Personnel and Admins can write
+    // SECURITY FIX: Enforce personnelId == auth.uid on create to prevent impersonation
+    //
+    // SECURITY FIX (earnings): fields below are server-authoritative and must NEVER be
+    // client-writable. They are maintained exclusively by Cloud Functions via the Admin
+    // SDK (which bypasses these rules). If a caregiver could edit them they could:
+    //   - availablePaise/heldPaise/lifetimeEarnedPaise/clawbackPaise -> mint a balance
+    //     and redeem real money via the payout flow
+    //   - fyGrossPaise -> reset the cumulative gross that drives the 194-O TDS
+    //     exemption threshold, evading statutory withholding indefinitely
+    //   - panVerified -> claim the lower PAN-furnished TDS rate without a PAN
+    //   - razorpayxContactId/razorpayxFundAccountId -> redirect payouts to another account
+    //   - visitsCompleted/rating/reviews/idVerified -> forge reputation and verification
+    // Note: affectedKeys() only reports keys whose value actually CHANGED, so a
+    // legitimate full-document profile write that leaves these untouched still passes.
+    function _protectedPersonnelFields() {
+      return [
+        'heldPaise', 'availablePaise', 'lifetimeEarnedPaise', 'clawbackPaise',
+        'fyGrossPaise', 'panVerified', 'payoutDetails',
+        'razorpayxContactId', 'razorpayxFundAccountId',
+        'visitsCompleted', 'rating', 'reviews', 'idVerified',
+        // Admin approval flag - only admins may approve a caregiver for
+        // booking eligibility (mirrored on users/{uid}, protected there too).
+        'isApproved',
+        // Scheduled account deletion state (see src/caregiver_deletion.js) -
+        // only the executor/callables may set, clear, or act on these.
+        'deletionStatus', 'deletionRequestedAt', 'deletionScheduledAt',
+        'deletionReminderSentAt', 'deletionOverdueIssueAt'
+      ];
+    }
+
+    match /servicePersonnel/{personnelId} {
+        // SECURITY FIX: this document holds phone/email/street/city/pincode alongside
+        // public discovery fields (name/photo/rating/specialties) - Firestore rules can't
+        // filter by field, so "readable for discovery" meant "phone/email/address readable
+        // by anyone on the internet, no login required" (confirmed via a plain unauthenticated
+        // curl). Caregiver discovery from the app now requires being signed in; it no longer
+        // needs to work from the unauthenticated static landing site.
+        allow read: if isAuthenticated();
+      // SECURITY FIX: creating your own personnel doc now requires the
+      // caregiver role on the caller's users doc (assigned at login only for
+      // whitelisted emails) - a family account can no longer self-publish as
+      // a companion by writing this collection directly. Discoverability and
+      // assignment are additionally gated server-side on KYC vetting.
+      allow create: if isAuthenticated()
+        && request.auth.uid == personnelId
+        && getUserData().role == 'caregiver';
+      allow update: if (
+        isOwner(personnelId)
+        && isActivationComplete()
+        && (
+          // Allow initial profile setup if the document is a stub (e.g. contains only fcmToken)
+          !resource.data.keys().hasAll(['name', 'city'])
+          || !request.resource.data.diff(resource.data)
+                .affectedKeys()
+                .hasAny(_protectedPersonnelFields())
+        )
+      ) || _isAdminWriteAllowed();
+      allow delete: if isVerified() && (isOwner(personnelId) || _isAdminWriteAllowed());
+
+      // Exact pinned home location (lat/lng + formatted address). Firestore
+      // rules cannot mask fields, so precise coordinates live in this private
+      // subdoc instead of the main doc: the owner reads/writes their own pin;
+      // every other client - including family accounts browsing caregivers -
+      // is denied. Server callables resolve proximity via the Admin SDK,
+      // which bypasses rules; the admin console reads through it as well.
+      match /private/{docId} {
+        allow read: if isOwner(personnelId) || _isAdminWriteAllowed();
+        allow write: if isOwner(personnelId);
+      }
+    }
+
+    // Services: Publicly readable, Admin write
+    match /services/{serviceId} {
+      allow read: if true;
+      allow write: if _isAdminWriteAllowed();
+    }
+
+    // Config: Authenticated read, Admin write. landingStats is the only
+    // public document - aggregate counts shown on the signed-out landing page.
+    match /config/{configId} {
+      allow read: if isAuthenticated() || configId == 'landingStats';
+      allow write: if _isAdminWriteAllowed();
+    }
+
+    // Notifications: user inbox documents are readable by owner only.
+    // Writes are Cloud Functions-only via Admin SDK (rules deny client writes).
+    match /users/{userId}/notifications/{notificationId} {
+      allow read: if request.auth != null && request.auth.uid == userId;
+      allow write: if false;
+    }
+
+    match /servicePersonnel/{personnelId}/notifications/{notificationId} {
+      allow read: if isOwner(personnelId) || isAdmin();
+      allow write: if false;
+    }
+
+    match /admin_role_users/{email} {
+      allow read: if _isAdminWriteAllowed();
+      // Writes are PRIMARY-ONLY at the rules layer. The callables enforce this
+      // too, but callable checks mean nothing if any active secondary admin
+      // could rewrite their own doc (adminType: "primary") directly through
+      // the client SDK - which these rules previously allowed. Role changes
+      // must go through grantAdminRole/adminRemoveAdmin (Admin SDK bypasses
+      // rules, so those flows are unaffected).
+      allow write: if _isPrimaryAdmin();
+    }
+
+    match /admin_sessions/{email} {
+      allow read: if _authEmail() == email;   // client watches only its own session
+      allow write: if false;                  // Cloud Functions only (Admin SDK bypasses rules)
+    }
+
+    // Whitelisted Partners: Admins can read/write all entries.
+    // Authenticated users may read their own entry to verify their whitelist status.
+    // Document IDs are email addresses; comparison is case-insensitive.
+    match /whitelisted_partners/{email} {
+      allow get: if true;
+      allow list: if isAdmin();
+      allow write: if _isAdminWriteAllowed();
+    }
+
+    // Transactions: Only Cloud Functions write (via admin SDK bypass).
+      // Only booking owners and admins can read transaction details.
+    // This collection stores payment records and must never be written by the client.
+    match /transactions/{transactionId} {
+      allow read: if isVerified() && (
+        // User can read their own transaction
+        request.auth.uid == resource.data.userId ||
+        // Admin can read all
+        _isAdminWriteAllowed()
+      );
+      // All writes must come from Cloud Functions (admin SDK, bypasses rules)
+      // Client cannot write directly
+      allow write: if false;
+    }
+
+    // Caregiver earnings ledger: append-only, written exclusively by Cloud Functions.
+    // A caregiver may read only their OWN earnings; admins may read all.
+    // These documents carry money and statutory TDS withholding amounts, so a client
+    // write would be a direct financial-integrity hole — never relax `write`.
+    match /earnings/{earningId} {
+      allow read: if isVerified() && (
+        request.auth.uid == resource.data.caregiverId ||
+        _isAdminWriteAllowed()
+      );
+      allow write: if false;
+    }
+
+    // Caregiver payout requests: created and state-transitioned only by Cloud Functions
+    // (redeem callable + RazorpayX webhook). A caregiver may read only their own.
+    // Client writes must stay disabled: allowing them would let a caregiver mint or
+    // re-open a payout, or mark an unpaid payout as settled.
+    match /payoutRequests/{payoutRequestId} {
+      allow read: if isVerified() && (
+        request.auth.uid == resource.data.caregiverId ||
+        _isAdminWriteAllowed()
+      );
+      allow write: if false;
+    }
+
+    // Operational issues & customer reports queue: admin-accessible only.
+    match /issues/{issueId} {
+      allow read: if isAdmin();
+      allow write: if _isAdminWriteAllowed();
+    }
+
+    // Real-time summary counters written exclusively by Cloud Functions.
+    // Admins can read so the sidebar badge snapshot listener works.
+    // Client writes are blocked; all mutations go through authenticated functions.
+    match /counters/{counterId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    // Immutable admin audit ledger: read-only for primary admins, never writable by clients.
+    match /admin_audit_logs/{logId} {
+      allow read: if _isPrimaryAdmin();
+      allow write: if false;
+    }
+
+    // CMS content: draft document and immutable publish history.
+    // Flutter never reads this collection — content is served via CDN static JSON.
+    // Only admin panel reads are needed here; all writes must go through Cloud
+    // Functions (which use the Admin SDK and are exempt from these rules).
+    // Blocking direct client writes prevents a secondary admin from corrupting
+    // currentVersion or bypassing server-side sanitization via the client SDK.
+    match /content/{docId} {
+      allow read: if isAdmin();
+      allow write: if false;
+
+      match /versions/{versionId} {
+        allow read: if isAdmin();
+        // Version snapshots are written exclusively by the adminPublishContent
+        // Cloud Function (via Admin SDK, bypasses rules). Block client writes.
+        allow write: if false;
+      }
+
+      // Review fix (polish): pre-rollback draft backups written by
+      // adminRollbackContent (Admin SDK). Previously unmatched — they fell
+      // through to the catch-all deny, which was safe but made the intent
+      // invisible. Admins may read backups for forensics; clients never write.
+      match /drafts/{backupId} {
+        allow read: if isAdmin();
+        allow write: if false;
+      }
+    }
+
+    // Catch-all: Deny all by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
