@@ -213,13 +213,12 @@ service cloud.firestore {
     }
 
     match /servicePersonnel/{personnelId} {
-        // SECURITY FIX: this document holds phone/email/street/city/pincode alongside
-        // public discovery fields (name/photo/rating/specialties) - Firestore rules can't
-        // filter by field, so "readable for discovery" meant "phone/email/address readable
-        // by anyone on the internet, no login required" (confirmed via a plain unauthenticated
-        // curl). Caregiver discovery from the app now requires being signed in; it no longer
-        // needs to work from the unauthenticated static landing site.
-        allow read: if isAuthenticated();
+        // SECURITY FIX: Allow single-doc `get` for authenticated users (e.g. assigned
+        // caregiver lookup on BookingJourneyPanel), but restrict `list` queries to
+        // admins or the caregiver's own email so no user can scrape all caregivers.
+        allow get: if isAuthenticated();
+        allow list: if isAdmin()
+          || (isAuthenticated() && _authEmail() != null && resource.data.email == _authEmail());
       // SECURITY FIX: creating your own personnel doc now requires the
       // caregiver role on the caller's users doc (assigned at login only for
       // whitelisted emails) - a family account can no longer self-publish as
