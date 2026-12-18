@@ -73,7 +73,7 @@ jobs:
             }
           ')
           TOTAL=${#FUNCS[@]}
-          BATCH_SIZE=5
+          BATCH_SIZE=3
           echo "Deploying $TOTAL functions in batches of $BATCH_SIZE..."
           for ((i = 0; i < TOTAL; i += BATCH_SIZE)); do
             BATCH=("${FUNCS[@]:i:BATCH_SIZE}")
