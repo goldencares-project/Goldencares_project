@@ -64,13 +64,7 @@ async function expireAbandonedWebDrafts(cutoffMs) {
   }
 }
 
-exports.cleanupExpiredPayments = onSchedule(
-  {
-    schedule: "every 5 minutes",
-    timeZone: "Asia/Kolkata",
-    region: "asia-south1",
-  },
-  async () => {
+async function runCleanupExpiredPayments() {
     const now = admin.firestore.Timestamp.now();
     const cutoff = new admin.firestore.Timestamp(
       now.seconds - (15 * 60),
@@ -174,22 +168,9 @@ exports.cleanupExpiredPayments = onSchedule(
       console.error("[cleanupExpiredPayments] Error:", error);
       throw error;
     }
-  }
-);
+}
 
-exports.retryQueuedRefunds = onSchedule(
-  {
-    schedule: "every 15 minutes",
-    timeZone: "Asia/Kolkata",
-    region: "asia-south1",
-    secrets: [
-      RAZORPAY_KEY_ID_LIVE,
-      RAZORPAY_KEY_SECRET_LIVE,
-      RAZORPAY_KEY_ID_TEST,
-      RAZORPAY_KEY_SECRET_TEST,
-    ],
-  },
-  async () => {
+async function runRetryQueuedRefunds() {
     const db = getDb();
     const now = new Date();
     const nowMs = now.getTime();
@@ -401,16 +382,9 @@ exports.retryQueuedRefunds = onSchedule(
     console.log(
       `[retryQueuedRefunds] Finished: success=${retriedSuccess}, queued=${retriedQueued}, failed=${retriedFinalFailed}`
     );
-  }
-);
+}
 
-exports.releaseHeldEarnings = onSchedule(
-  {
-    schedule: "every 1 hours",
-    timeZone: "Asia/Kolkata",
-    region: "asia-south1",
-  },
-  async () => {
+async function runReleaseHeldEarnings() {
     const db = getDb();
     const batchSize = 200;
     const maxDurationMs = 50 * 1000;
@@ -511,17 +485,9 @@ exports.releaseHeldEarnings = onSchedule(
 
     console.log(`[releaseHeldEarnings] done released=${releasedCount} failed=${failedCount}`);
     return null;
-  }
-);
+}
 
-exports.reconcilePendingPayouts = onSchedule(
-  {
-    schedule: "every 30 minutes",
-    timeZone: "Asia/Kolkata",
-    region: "asia-south1",
-    secrets: [RAZORPAYX_KEY_ID, RAZORPAYX_KEY_SECRET],
-  },
-  async () => {
+async function runReconcilePendingPayouts() {
     const db = getDb();
     const keyId = RAZORPAYX_KEY_ID.value();
     const keySecret = RAZORPAYX_KEY_SECRET.value();
@@ -616,22 +582,9 @@ exports.reconcilePendingPayouts = onSchedule(
       `[reconcilePendingPayouts] Finished reconciliation: reconciled=${reconciledCount}, failed=${failedCount}`
     );
     return null;
-  }
-);
+}
 
-exports.detectCaregiverNoShow = onSchedule(
-  {
-    schedule: "every 10 minutes",
-    timeZone: "Asia/Kolkata",
-    region: "asia-south1",
-    secrets: [
-      RAZORPAY_KEY_ID_LIVE,
-      RAZORPAY_KEY_SECRET_LIVE,
-      RAZORPAY_KEY_ID_TEST,
-      RAZORPAY_KEY_SECRET_TEST,
-    ],
-  },
-  async () => {
+async function runDetectCaregiverNoShow() {
     const db = getDb();
     const now = new Date();
     const cutoff = new Date(now.getTime() - (30 * 60 * 1000));
@@ -842,16 +795,9 @@ exports.detectCaregiverNoShow = onSchedule(
       console.error("[detectCaregiverNoShow] Fatal:", error);
       throw error;
     }
-  }
-);
+}
 
-exports.cleanupExpiredNotifications = onSchedule(
-  {
-    schedule: "every 24 hours",
-    timeZone: "Asia/Kolkata",
-    region: "asia-south1",
-  },
-  async () => {
+async function runCleanupExpiredNotifications() {
     const db = getDb();
     const now = admin.firestore.Timestamp.now();
 
@@ -879,16 +825,9 @@ exports.cleanupExpiredNotifications = onSchedule(
 
     console.log(`[cleanupExpiredNotifications] Deleted ${totalDeleted} docs`);
     return null;
-  }
-);
+}
 
-exports.resetDailyAvailability = onSchedule(
-  {
-    schedule: "30 18 * * *",
-    timeZone: "UTC",
-    region: "asia-south1",
-  },
-  async () => {
+async function runResetDailyAvailability() {
     const db = getDb();
     const yesterdayIst = new Date(Date.now() + (5.5 * 60 * 60 * 1000) - (24 * 60 * 60 * 1000));
     const yesterdayStr = `${yesterdayIst.getUTCFullYear()}-${String(yesterdayIst.getUTCMonth() + 1).padStart(2, "0")}-${String(yesterdayIst.getUTCDate()).padStart(2, "0")}`;
@@ -930,16 +869,9 @@ exports.resetDailyAvailability = onSchedule(
 
     console.log(`[resetDailyAvailability] Reset ${snap.size} caregivers`);
     return null;
-  }
-);
+}
 
-exports.cleanupPastUnavailableDates = onSchedule(
-  {
-    schedule: "30 18 * * *",
-    timeZone: "UTC",
-    region: "asia-south1",
-  },
-  async () => {
+async function runCleanupPastUnavailableDates() {
     const db = getDb();
     const nowIst = new Date(Date.now() + (5.5 * 60 * 60 * 1000));
     const todayStr = `${nowIst.getUTCFullYear()}-${String(nowIst.getUTCMonth() + 1).padStart(2, "0")}-${String(nowIst.getUTCDate()).padStart(2, "0")}`;
@@ -977,16 +909,9 @@ exports.cleanupPastUnavailableDates = onSchedule(
 
     console.log(`[cleanupPastUnavailableDates] Cleaned ${cleaned} caregivers`);
     return null;
-  }
-);
+}
 
-exports.computeLandingStats = onSchedule(
-  {
-    schedule: "0 3 * * *",
-    timeZone: "Asia/Kolkata",
-    region: "asia-south1",
-  },
-  async () => {
+async function runComputeLandingStats() {
     const db = getDb();
 
     const [certifiedCompanionsSnap, completedBookingsSnap, personnelRatingSnap] =
@@ -1035,8 +960,7 @@ exports.computeLandingStats = onSchedule(
     await db.collection("config").doc("landingStats").set(stats, { merge: true });
     console.log("[computeLandingStats] Wrote stats:", stats);
     return null;
-  }
-);
+}
 
 // ---------------------------------------------------------------------------
 // Scheduled caregiver account deletion (see lib/account_deletion.js).
@@ -1254,16 +1178,7 @@ async function processScheduledDeletionForCaregiver(db, uid, nowMs) {
   }
 }
 
-exports.processScheduledCaregiverDeletions = onSchedule(
-  {
-    // App Engine cron requires the plural form — "every 1 hour" is rejected
-    // by Cloud Scheduler as an invalid schedule.
-    schedule: "every 1 hours",
-    timeZone: "Asia/Kolkata",
-    region: "asia-south1",
-    secrets: [RAZORPAYX_KEY_ID, RAZORPAYX_KEY_SECRET, RAZORPAYX_ACCOUNT_NUMBER],
-  },
-  async () => {
+async function runProcessScheduledCaregiverDeletions() {
     const db = getDb();
     const nowMs = Date.now();
 
@@ -1287,5 +1202,81 @@ exports.processScheduledCaregiverDeletions = onSchedule(
         console.error(`[processScheduledCaregiverDeletions] Failed for ${doc.id}:`, err);
       }
     }
+}
+
+/**
+ * Runs a group of independent maintenance tasks concurrently so a single
+ * failure is logged without blocking or failing sibling tasks.
+ */
+async function runTaskBatch(jobName, tasks) {
+  const results = await Promise.allSettled(tasks.map((t) => t.fn()));
+  results.forEach((res, idx) => {
+    if (res.status === "rejected") {
+      console.error(`[${jobName}] Task "${tasks[idx].name}" failed:`, res.reason);
+    }
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Consolidated Cloud Scheduler jobs (3 total -> fits GCP's 3 free jobs/month).
+// ---------------------------------------------------------------------------
+
+exports.frequentMaintenance = onSchedule(
+  {
+    schedule: "every 10 minutes",
+    timeZone: "Asia/Kolkata",
+    region: "asia-south1",
+    timeoutSeconds: 180,
+    secrets: [
+      RAZORPAY_KEY_ID_LIVE,
+      RAZORPAY_KEY_SECRET_LIVE,
+      RAZORPAY_KEY_ID_TEST,
+      RAZORPAY_KEY_SECRET_TEST,
+      RAZORPAYX_KEY_ID,
+      RAZORPAYX_KEY_SECRET,
+    ],
+  },
+  async () => {
+    await runTaskBatch("frequentMaintenance", [
+      { name: "cleanupExpiredPayments", fn: runCleanupExpiredPayments },
+      { name: "detectCaregiverNoShow", fn: runDetectCaregiverNoShow },
+      { name: "retryQueuedRefunds", fn: runRetryQueuedRefunds },
+      { name: "reconcilePendingPayouts", fn: runReconcilePendingPayouts },
+    ]);
+  }
+);
+
+exports.hourlyMaintenance = onSchedule(
+  {
+    // App Engine cron requires the plural form ("every 1 hours").
+    schedule: "every 1 hours",
+    timeZone: "Asia/Kolkata",
+    region: "asia-south1",
+    timeoutSeconds: 180,
+    secrets: [RAZORPAYX_KEY_ID, RAZORPAYX_KEY_SECRET, RAZORPAYX_ACCOUNT_NUMBER],
+  },
+  async () => {
+    await runTaskBatch("hourlyMaintenance", [
+      { name: "releaseHeldEarnings", fn: runReleaseHeldEarnings },
+      { name: "processScheduledCaregiverDeletions", fn: runProcessScheduledCaregiverDeletions },
+    ]);
+  }
+);
+
+exports.dailyMaintenance = onSchedule(
+  {
+    // 18:30 UTC == 00:00 IST (midnight India Standard Time).
+    schedule: "30 18 * * *",
+    timeZone: "UTC",
+    region: "asia-south1",
+    timeoutSeconds: 180,
+  },
+  async () => {
+    await runTaskBatch("dailyMaintenance", [
+      { name: "resetDailyAvailability", fn: runResetDailyAvailability },
+      { name: "cleanupPastUnavailableDates", fn: runCleanupPastUnavailableDates },
+      { name: "cleanupExpiredNotifications", fn: runCleanupExpiredNotifications },
+      { name: "computeLandingStats", fn: runComputeLandingStats },
+    ]);
   }
 );
