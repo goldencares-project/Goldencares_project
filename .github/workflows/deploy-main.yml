@@ -25,6 +25,8 @@ jobs:
       VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
 
       - uses: actions/setup-node@v4
         with:
@@ -47,5 +49,39 @@ jobs:
         with:
           credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
 
-      - name: Deploy App Hosting, Functions, and Firestore
-        run: npx --yes firebase-tools@15 deploy --only apphosting,functions,firestore --project golden-care-d4863 --non-interactive
+      - name: Deploy Firestore and App Hosting
+        run: npx --yes firebase-tools@15 deploy --only firestore,apphosting --project golden-care-d4863 --non-interactive
+
+      - name: Check if functions changed
+        id: fn_changes
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          elif git diff --name-only HEAD~1 HEAD -- functions/ | grep -q .; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Deploy Cloud Functions in batches
+        if: steps.fn_changes.outputs.changed == 'true'
+        run: |
+          mapfile -t FUNCS < <(node -e '
+            const fn = require("./functions/index.js");
+            for (const [k, v] of Object.entries(fn)) {
+              if (v && v.__endpoint) console.log(k);
+            }
+          ')
+          TOTAL=${#FUNCS[@]}
+          BATCH_SIZE=20
+          echo "Deploying $TOTAL functions in batches of $BATCH_SIZE..."
+          for ((i = 0; i < TOTAL; i += BATCH_SIZE)); do
+            BATCH=("${FUNCS[@]:i:BATCH_SIZE}")
+            ONLY_ARG=$(printf "functions:%s," "${BATCH[@]}")
+            ONLY_ARG=${ONLY_ARG%,}
+            echo "Batch $((i / BATCH_SIZE + 1)): ${#BATCH[@]} functions"
+            npx --yes firebase-tools@15 deploy --only "$ONLY_ARG" --project golden-care-d4863 --non-interactive --force
+            if (( i + BATCH_SIZE < TOTAL )); then
+              sleep 15
+            fi
+          done
