@@ -1,0 +1,53 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'in.goldencares.app'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId "in.goldencares.app"
+        minSdk 21
+        targetSdk 35
+        versionCode 1
+        versionName "1.0.0"
+
+        resValue "string", "appName", "GoldenCares"
+        resValue "string", "hostName", "goldencares.in"
+        resValue "string", "launchUrl", "https://goldencares.in/"
+        resValue "string", "providerAuthority", "in.goldencares.app.fileprovider"
+    }
+
+    signingConfigs {
+        release {
+            def ksPath = System.getenv("TWA_KEYSTORE_PATH")
+            if (ksPath) {
+                storeFile file(ksPath)
+                storePassword System.getenv("TWA_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("TWA_KEY_ALIAS")
+                keyPassword System.getenv("TWA_KEY_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (System.getenv("TWA_KEYSTORE_PATH")) {
+                signingConfig signingConfigs.release
+            }
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.5.0'
+}
