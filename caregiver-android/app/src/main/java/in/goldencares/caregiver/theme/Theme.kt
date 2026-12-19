@@ -7,10 +7,10 @@ import androidx.compose.ui.graphics.Color
 
 val BrandPrimary = Color(0xFF443322)
 val BrandPrimaryDark = Color(0xFF2E2216)
-val BrandBackground = Color(0xFFFAF8F5)
+val BrandBackground = Color(0xFFF2EBE1)
 val BrandSurface = Color(0xFFFFFFFF)
-val BrandSurfaceMuted = Color(0xFFF3EFE9)
-val BrandBorder = Color(0xFFE6DFD5)
+val BrandSurfaceMuted = Color(0xFFEAE1D5)
+val BrandBorder = Color(0xFFDCD1C2)
 val BrandText = Color(0xFF1F1914)
 val BrandMuted = Color(0xFF6B5E52)
 val BrandEmerald = Color(0xFF15803D)
