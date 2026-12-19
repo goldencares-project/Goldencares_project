@@ -95,7 +95,7 @@ class CaregiverRepository(
 
     suspend fun getPickOrders(): List<PickOrder> {
         val res = functions.getHttpsCallable("getPickOrders").call(emptyMap<String, Any>()).await()
-        val data = res.data as? Map<*, *> ?: return emptyList()
+        val data = res.getData() as? Map<*, *> ?: return emptyList()
         val rawOrders = data["orders"] as? List<*> ?: return emptyList()
         return rawOrders.mapNotNull { item ->
             val map = item as? Map<*, *> ?: return@mapNotNull null
@@ -174,7 +174,7 @@ class CaregiverRepository(
         val res = functions.getHttpsCallable("getCareRecipientContact")
             .call(mapOf("bookingId" to bookingId))
             .await()
-        val data = res.data as? Map<*, *> ?: emptyMap<String, Any>()
+        val data = res.getData() as? Map<*, *> ?: emptyMap<String, Any>()
         return CareRecipientContact(
             name = (data["name"] ?: data["elderName"] ?: "Family").toString(),
             phone = (data["phone"] ?: "").toString(),
@@ -205,7 +205,7 @@ class CaregiverRepository(
             .limit(20)
             .get()
             .await()
-        val fmt = SimpleDateFormat("dd MMM, hh:mm a", Locale.IN)
+        val fmt = SimpleDateFormat("dd MMM, hh:mm a", Locale("en", "IN"))
         return snap.documents.map { doc ->
             val d = doc.data ?: emptyMap()
             val ts = doc.getTimestamp("createdAt")?.toDate()
