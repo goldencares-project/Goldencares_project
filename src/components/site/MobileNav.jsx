@@ -1,4 +1,5 @@
-import { Link } from "@tanstack/react-router";
+import { useEffect, useState } from "react";
+import { Link, useRouterState } from "@tanstack/react-router";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { ArrowRight, LogOut, Menu } from "lucide-react";
 import { useAuth } from "@/lib/AuthContext";
@@ -10,9 +11,17 @@ import { CallAction, EmailAction, WhatsAppAction } from "./ContactActions";
 export default function MobileNav() {
   const { isAuthenticated, user, logout } = useAuth();
   const { services } = useLiveServices();
+  const [open, setOpen] = useState(false);
+  const href = useRouterState({ select: (state) => state.location.href });
+
+  useEffect(() => {
+    setOpen(false);
+  }, [href]);
+
+  const close = () => setOpen(false);
 
   return (
-    <Sheet>
+    <Sheet open={open} onOpenChange={setOpen}>
       <SheetTrigger asChild>
         <button
           type="button"
@@ -27,7 +36,12 @@ export default function MobileNav() {
         className="w-[92vw] max-w-sm border-l border-border bg-background p-0"
       >
         <SheetTitle className="sr-only">GoldenCares menu</SheetTitle>
-        <div className="flex h-full flex-col overflow-y-auto px-6 pb-10 pt-6">
+        <div
+          className="flex h-full flex-col overflow-y-auto px-6 pb-10 pt-6"
+          onClick={(event) => {
+            if (event.target.closest("a")) close();
+          }}
+        >
           <Brand />
 
           <nav aria-label="Mobile" className="mt-7 flex flex-col divide-y divide-border/70 border-y border-border/70">
@@ -90,7 +104,10 @@ export default function MobileNav() {
                 )}
                 <button
                   type="button"
-                  onClick={() => logout()}
+                  onClick={() => {
+                    close();
+                    logout();
+                  }}
                   className="inline-flex items-center justify-center gap-1.5 rounded-full border border-border px-4 py-3 text-[0.85rem] font-semibold text-muted-foreground"
                 >
                   <LogOut className="h-3.5 w-3.5" /> Sign out
