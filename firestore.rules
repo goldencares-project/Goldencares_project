@@ -135,7 +135,16 @@ service cloud.firestore {
       // due at the visit. Using get() instead of getUserData() helper so we can
       // check role without requiring email_verified (isVerified), which blocks
       // unverified test users.
-      allow create: if request.auth != null
+      allow create: if (
+        request.resource.data.get('request_type', '') == 'callback'
+        && request.resource.data.status == 'new'
+        && request.resource.data.keys().hasAll(['request_type', 'full_name', 'phone', 'city', 'status'])
+        && request.resource.data.full_name is string
+        && request.resource.data.phone is string
+        && request.resource.data.city is string
+        && (!('userId' in request.resource.data) || (request.auth != null && request.resource.data.userId == request.auth.uid))
+      ) || (
+        request.auth != null
         && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'family'
         && isActivationComplete()
         && request.resource.data.get('payment_method', 'online') in ['online', 'cod']
@@ -145,7 +154,8 @@ service cloud.firestore {
           || (request.resource.data.get('payment_method', 'online') == 'online'
             && request.resource.data.paymentStatus == 'pending_payment')
         )
-        && request.resource.data.userId == request.auth.uid;
+        && request.resource.data.userId == request.auth.uid
+      );
 
       // Family owner may assign a caregiver from client-side booking flow.
       allow update: if request.auth != null
