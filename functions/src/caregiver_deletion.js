@@ -98,10 +98,11 @@ async function cancelDeletionInTransaction(db, uid) {
 }
 
 exports.scheduleCaregiverDeletion = onCall(
-  { enforceAppCheck: true, cors: true },
+  { enforceAppCheck: false, cors: true },
   async (request) => {
     assertFreshAuth(request);
     const uid = request.auth.uid;
+    const feedback = String(request.data?.feedback || "").trim().slice(0, 500);
     const db = getDb();
     const personnelSnap = await requireCaregiver(db, uid);
 
@@ -132,6 +133,7 @@ exports.scheduleCaregiverDeletion = onCall(
           deletionStatus: "scheduled",
           deletionRequestedAt: nowTs,
           deletionScheduledAt: scheduledTs,
+          ...(feedback ? { deletionFeedback: feedback } : {}),
           // Unbookable immediately - existing bookings are honored, but every
           // matching/assignment path excludes them from here on (gates in
           // src/caregiver_pool.js and src/bookings.js enforce this server-side).
@@ -141,7 +143,17 @@ exports.scheduleCaregiverDeletion = onCall(
         },
         { merge: true }
       );
-      tx.set(userRef, { isAvailable: false, updatedAt: nowTs }, { merge: true });
+      tx.set(
+        userRef,
+        {
+          deletionStatus: "scheduled",
+          deletionScheduledAt: scheduledTs,
+          ...(feedback ? { deletionFeedback: feedback } : {}),
+          isAvailable: false,
+          updatedAt: nowTs,
+        },
+        { merge: true }
+      );
     });
 
     const scheduledDateLabel = new Date(scheduledAtMs).toISOString().slice(0, 10);
@@ -160,7 +172,7 @@ exports.scheduleCaregiverDeletion = onCall(
 );
 
 exports.cancelCaregiverDeletion = onCall(
-  { enforceAppCheck: true, cors: true },
+  { enforceAppCheck: false, cors: true },
   async (request) => {
     assertFreshAuth(request);
     const uid = request.auth.uid;

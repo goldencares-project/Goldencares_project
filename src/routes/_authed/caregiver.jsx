@@ -141,18 +141,14 @@ function CaregiverPage() {
             </p>
           ) : null}
           <div className="mt-6 flex flex-wrap items-center gap-3">
-            <button
-              type="button"
-              onClick={() =>
-                toast("Coming soon", {
-                  description: "The GoldenCares Caregiver Android app is launching soon.",
-                })
-              }
+            <a
+              href="/downloads/goldencares-caregiver.apk"
+              download="goldencares-caregiver.apk"
               className="inline-flex items-center gap-2 rounded-full bg-primary px-5 py-2.5 text-[0.88rem] font-semibold text-primary-foreground transition hover:bg-primary/90"
             >
               <Smartphone className="h-4 w-4" />
               Download GoldenCares Caregiver App
-            </button>
+            </a>
             <Link
               to="/account"
               className="inline-flex items-center gap-2 rounded-full border border-border bg-background px-5 py-2.5 text-[0.88rem] font-semibold text-foreground hover:border-primary/40"

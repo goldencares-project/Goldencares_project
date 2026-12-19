@@ -155,11 +155,17 @@ function pickOrderDateKey(booking) {
 const PICK_ORDER_PRICES_INR = { 1: 299, 2: 399, 3: 599 };
 
 function pickOrderPriceInr(booking) {
-  const raw = Number(booking?.price ?? booking?.amount ?? 0);
+  const raw = Number(
+    booking?.priceInr ?? booking?.totalAmount ?? booking?.price ?? booking?.amount ?? 0
+  );
   if (Number.isFinite(raw) && raw > 0) {
     // Older records can store paise; web bookings store rupees.
     const looksLikePaise = Number(booking?.schemaVersion) >= 1 || raw > 10000;
     return looksLikePaise ? Math.round(raw) / 100 : raw;
+  }
+  const paise = Number(booking?.totalPaise ?? booking?.amountInPaise ?? 0);
+  if (Number.isFinite(paise) && paise > 0) {
+    return Math.round(paise / 100);
   }
   const hours = Number(booking?.duration_hours);
   const match = String(booking?.duration || "").trim().match(/^([1-3])\s*hours?$/i);
@@ -195,38 +201,128 @@ async function requireCaregiver(request) {
   return { uid: request.auth.uid, profile };
 }
 
+const CONFIRMATION_HOLD_MS = 7 * 60 * 1000;
+const CAREGIVER_ACTIVE_STATUSES = new Set([
+  "confirmed",
+  "upcoming",
+  "in_progress",
+  "completion_requested",
+]);
+
+function isHoldActive(booking, nowMs = Date.now()) {
+  if (!booking?.pendingCaregiverId) return false;
+  const expiresMs = toTimestampMillis(booking.pendingConfirmationExpiresAt);
+  return expiresMs > nowMs;
+}
+
 exports.getPickOrders = onCall(
   { enforceAppCheck: false, cors: true },
   async (request) => {
-    await requireCaregiver(request);
-    const todayKey = toIstDateKey(new Date());
-    const snap = await getDb().collection("bookings").limit(100).get();
+    const { uid } = await requireCaregiver(request);
+    const db = getDb();
+    const nowMs = Date.now();
+    const todayKey = toIstDateKey(new Date(nowMs));
+
+    const reqLat = Number(request.data?.lat);
+    const reqLng = Number(request.data?.lng);
+    let cgCoords = isValidCoordinatePair(reqLat, reqLng) ? { lat: reqLat, lng: reqLng } : null;
+    if (!cgCoords) {
+      const privSnap = await db.collection("servicePersonnel").doc(uid).collection("private").doc("location").get();
+      if (privSnap.exists) {
+        const pLat = Number(privSnap.data()?.lat ?? privSnap.data()?.latitude);
+        const pLng = Number(privSnap.data()?.lng ?? privSnap.data()?.longitude);
+        if (isValidCoordinatePair(pLat, pLng)) cgCoords = { lat: pLat, lng: pLng };
+      }
+    }
+
+    const snap = await db.collection("bookings").limit(100).get();
     const recent = snap.docs
       .map((docSnap) => ({ id: docSnap.id, ...(docSnap.data() || {}) }))
       .sort((a, b) => toTimestampMillis(b.createdAt) - toTimestampMillis(a.createdAt));
 
+    let hasActiveAssigned = false;
+    let pendingConfirmation = null;
     const orders = [];
+
     for (const booking of recent) {
-      // Once assigned, an order belongs to that caregiver only and must vanish
-      // from every other caregiver's Pick order feed.
-      if (booking.servicePersonnelId || booking.caregiverId) continue;
-      // An unpaid booking is never a job. Web drafts never reach bookings/, but
-      // legacy pending rows and any client-created unpaid rows must stay hidden.
+      const assignedUid = booking.servicePersonnelId || booking.caregiverId;
+      if (assignedUid === uid && CAREGIVER_ACTIVE_STATUSES.has(String(booking.status || ""))) {
+        hasActiveAssigned = true;
+      }
+
+      if (booking.pendingCaregiverId === uid && booking.status === "pending_user_confirmation") {
+        if (isHoldActive(booking, nowMs)) {
+          pendingConfirmation = {
+            bookingId: booking.id,
+            jobType: booking.serviceName || booking.service_name || "Companion visit",
+            location: booking.city || "Location to confirm",
+            city: booking.city || "",
+            area: booking.address || booking.location?.address || "",
+            date: pickOrderDateKey(booking) || "",
+            time: booking.time || booking.preferred_time || "",
+            duration: booking.duration || "",
+            priceInr: pickOrderPriceInr(booking),
+            expiresAtMs: toTimestampMillis(booking.pendingConfirmationExpiresAt),
+          };
+        } else {
+          // Hold expired: release asynchronously so the order returns to the pool.
+          db.collection("bookings").doc(booking.id).update({
+            status: booking.preHoldStatus || "confirmed",
+            pendingCaregiverId: null,
+            pendingCaregiverSnapshot: null,
+            pendingConfirmationRequestedAt: null,
+            pendingConfirmationExpiresAt: null,
+            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          }).catch(() => {});
+        }
+        continue;
+      }
+
+      // Once assigned or held by another caregiver, hide from the open feed.
+      if (assignedUid) continue;
+      if (booking.status === "pending_user_confirmation" && isHoldActive(booking, nowMs)) continue;
+
       const paymentStatus = String(booking.paymentStatus || "").toLowerCase().trim();
       if (!["paid", "cod"].includes(paymentStatus)) continue;
       const dateKey = pickOrderDateKey(booking);
       if (!dateKey || dateKey < todayKey || !PICK_ORDER_STATUSES.has(booking.status)) continue;
+
+      const bLat = Number(booking.lat ?? booking.location?.lat ?? booking.location?.latitude);
+      const bLng = Number(booking.lng ?? booking.location?.lng ?? booking.location?.longitude);
+      const distanceKm = cgCoords && isValidCoordinatePair(bLat, bLng)
+        ? roundDistanceKm(haversineKm(cgCoords.lat, cgCoords.lng, bLat, bLng))
+        : null;
+
       orders.push({
         id: booking.id,
         jobType: booking.serviceName || booking.service_name || "Companion visit",
         location: booking.city || "Location to confirm",
+        city: booking.city || "",
+        area: booking.address || booking.location?.address || "",
         date: dateKey,
+        time: booking.time || booking.preferred_time || "",
+        duration: booking.duration || "",
         priceInr: pickOrderPriceInr(booking),
+        distanceKm,
+        _createdMs: toTimestampMillis(booking.createdAt),
       });
-      if (orders.length >= 7) break;
     }
 
-    return { success: true, orders };
+    orders.sort((a, b) => {
+      if (a.distanceKm != null && b.distanceKm != null && a.distanceKm !== b.distanceKm) {
+        return a.distanceKm - b.distanceKm;
+      }
+      if (a.distanceKm != null && b.distanceKm == null) return -1;
+      if (a.distanceKm == null && b.distanceKm != null) return 1;
+      return b._createdMs - a._createdMs;
+    });
+
+    return {
+      success: true,
+      canPickOrders: !hasActiveAssigned && !pendingConfirmation,
+      pendingConfirmation,
+      orders: orders.slice(0, 15).map(({ _createdMs, ...rest }) => rest),
+    };
   }
 );
 
@@ -241,7 +337,36 @@ exports.pickOrder = onCall(
 
     const db = getDb();
     const ref = db.collection("bookings").doc(bookingId);
-    const todayKey = toIstDateKey(new Date());
+    const nowMs = Date.now();
+    const todayKey = toIstDateKey(new Date(nowMs));
+
+    // Enforce single active/pending order per caregiver.
+    const [assignedSnap, pendingSnap] = await Promise.all([
+      db.collection("bookings").where("servicePersonnelId", "==", uid).get(),
+      db.collection("bookings").where("pendingCaregiverId", "==", uid).get(),
+    ]);
+    const hasActive = assignedSnap.docs.some((d) =>
+      CAREGIVER_ACTIVE_STATUSES.has(String((d.data() || {}).status || ""))
+    );
+    if (hasActive) {
+      throw new HttpsError(
+        "failed-precondition",
+        "Complete your active visit before picking a new order."
+      );
+    }
+    const hasPending = pendingSnap.docs.some((d) => {
+      const data = d.data() || {};
+      return data.status === "pending_user_confirmation" && isHoldActive(data, nowMs);
+    });
+    if (hasPending) {
+      throw new HttpsError(
+        "failed-precondition",
+        "You already have an order waiting for user confirmation."
+      );
+    }
+
+    let familyUserId = null;
+    const expiresAtMs = nowMs + CONFIRMATION_HOLD_MS;
 
     await db.runTransaction(async (tx) => {
       const snap = await tx.get(ref);
@@ -250,28 +375,115 @@ exports.pickOrder = onCall(
       if (booking.servicePersonnelId || booking.caregiverId) {
         throw new HttpsError("failed-precondition", "This order has already been assigned");
       }
+      if (booking.status === "pending_user_confirmation" && isHoldActive(booking, nowMs)) {
+        throw new HttpsError("failed-precondition", "Another caregiver is awaiting confirmation for this order");
+      }
       const dateKey = pickOrderDateKey(booking);
-      if (!dateKey || dateKey < todayKey || !PICK_ORDER_STATUSES.has(booking.status)) {
+      const effectiveStatus = booking.status === "pending_user_confirmation"
+        ? (booking.preHoldStatus || "confirmed")
+        : booking.status;
+      if (!dateKey || dateKey < todayKey || !PICK_ORDER_STATUSES.has(effectiveStatus)) {
         throw new HttpsError("failed-precondition", "This order is no longer available");
       }
-      // Snapshot the caregiver's contact number so the family can call even if
-      // the caregiver later edits or removes it from their profile.
+
       const personnelSnap = await tx.get(db.collection("servicePersonnel").doc(uid));
       const personnel = personnelSnap.exists ? personnelSnap.data() || {} : {};
+      familyUserId = booking.userId || null;
+
+      const caregiverName = personnel.name || profile.name || profile.full_name || "Caregiver";
+      const caregiverPhone = String(personnel.phone || profile.phone || "").trim() || "";
+      const caregiverPhoto = String(personnel.photoUrl || personnel.photoURL || profile.photoUrl || "").trim();
+
+      tx.update(ref, {
+        preHoldStatus: effectiveStatus,
+        status: "pending_user_confirmation",
+        pendingCaregiverId: uid,
+        pendingCaregiverSnapshot: {
+          id: uid,
+          name: caregiverName,
+          phone: caregiverPhone,
+          photoUrl: caregiverPhoto,
+          city: String(personnel.city || profile.city || ""),
+          experience: String(personnel.experience || ""),
+          languages: String(personnel.languages || ""),
+          rating: Number(personnel.rating || 0),
+          visitsCompleted: Number(personnel.visitsCompleted || 0),
+          isVerified: true,
+        },
+        pendingConfirmationRequestedAt: admin.firestore.FieldValue.serverTimestamp(),
+        pendingConfirmationExpiresAt: admin.firestore.Timestamp.fromMillis(expiresAtMs),
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+    });
+
+    if (familyUserId) {
+      await sendPushNotification(
+        familyUserId,
+        "Caregiver ready to confirm",
+        "A verified caregiver wants to accept your booking. Review their profile and confirm within 7 minutes.",
+        "caregiver_confirmation_needed",
+        { bookingId }
+      ).catch(() => {});
+    }
+
+    return { success: true, bookingId, expiresAtMs };
+  }
+);
+
+exports.confirmCaregiverAssignment = onCall(
+  { enforceAppCheck: false, cors: true },
+  async (request) => {
+    if (!request.auth) {
+      throw new HttpsError("unauthenticated", "Login required");
+    }
+    const uid = request.auth.uid;
+    const bookingId = String(request.data?.bookingId || "").trim();
+    if (!bookingId) {
+      throw new HttpsError("invalid-argument", "bookingId required");
+    }
+
+    const db = getDb();
+    const ref = db.collection("bookings").doc(bookingId);
+    const nowMs = Date.now();
+    const todayKey = toIstDateKey(new Date(nowMs));
+    let caregiverUid = null;
+
+    await db.runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists) throw new HttpsError("not-found", "Booking not found");
+      const booking = snap.data() || {};
+      if (booking.userId !== uid) {
+        throw new HttpsError("permission-denied", "Only the booking owner can confirm");
+      }
+      if (booking.servicePersonnelId || booking.caregiverId) {
+        throw new HttpsError("failed-precondition", "Caregiver already confirmed");
+      }
+      if (!booking.pendingCaregiverId || booking.status !== "pending_user_confirmation") {
+        throw new HttpsError("failed-precondition", "No pending caregiver request to confirm");
+      }
+      if (!isHoldActive(booking, nowMs)) {
+        throw new HttpsError("deadline-exceeded", "This 7-minute confirmation window has expired");
+      }
+
+      caregiverUid = booking.pendingCaregiverId;
+      const cgSnap = booking.pendingCaregiverSnapshot || {};
+      const dateKey = pickOrderDateKey(booking);
 
       const update = {
-        servicePersonnelId: uid,
-        servicePersonnelName: profile.name || profile.full_name || "Caregiver",
-        servicePersonnelPhone: String(personnel.phone || profile.phone || "").trim() || null,
-        // A picked order is now a confirmed visit. This also unlocks the
-        // family's start OTP and the caregiver's start-code entry.
+        servicePersonnelId: caregiverUid,
+        caregiverId: caregiverUid,
+        servicePersonnelName: cgSnap.name || "Caregiver",
+        servicePersonnelPhone: cgSnap.phone || null,
         status: "confirmed",
+        pendingCaregiverId: null,
+        pendingCaregiverSnapshot: null,
+        pendingConfirmationRequestedAt: null,
+        pendingConfirmationExpiresAt: null,
+        preHoldStatus: null,
         assignedAt: admin.firestore.FieldValue.serverTimestamp(),
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
       };
 
-      // Prime the fixed arrival code as soon as a same-day order is assigned.
-      // The family sees it immediately without pressing a refresh/generate button.
       if (dateKey === todayKey) {
         const otpSalt = crypto.randomBytes(16).toString("hex");
         update.startOtpHash = hashOtp(STATIC_OTP, bookingId, booking.userId, otpSalt);
@@ -285,6 +497,73 @@ exports.pickOrder = onCall(
       }
       tx.update(ref, update);
     });
+
+    if (caregiverUid) {
+      await sendPushNotification(
+        caregiverUid,
+        "Order confirmed by family!",
+        "The family confirmed your assignment. Open the app to view the visit map and start.",
+        "caregiver_assignment_confirmed",
+        { bookingId }
+      ).catch(() => {});
+    }
+
+    return { success: true, bookingId };
+  }
+);
+
+exports.declineCaregiverAssignment = onCall(
+  { enforceAppCheck: false, cors: true },
+  async (request) => {
+    if (!request.auth) {
+      throw new HttpsError("unauthenticated", "Login required");
+    }
+    const uid = request.auth.uid;
+    const bookingId = String(request.data?.bookingId || "").trim();
+    if (!bookingId) {
+      throw new HttpsError("invalid-argument", "bookingId required");
+    }
+
+    const db = getDb();
+    const ref = db.collection("bookings").doc(bookingId);
+    let declinedCaregiverUid = null;
+    let declinedByFamily = false;
+
+    await db.runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists) throw new HttpsError("not-found", "Booking not found");
+      const booking = snap.data() || {};
+      const isOwner = booking.userId === uid;
+      const isPendingCaregiver = booking.pendingCaregiverId === uid;
+      if (!isOwner && !isPendingCaregiver) {
+        throw new HttpsError("permission-denied", "Not authorized to decline this request");
+      }
+      if (booking.status !== "pending_user_confirmation") {
+        return;
+      }
+      declinedCaregiverUid = booking.pendingCaregiverId || null;
+      declinedByFamily = isOwner;
+
+      tx.update(ref, {
+        status: booking.preHoldStatus || "confirmed",
+        pendingCaregiverId: null,
+        pendingCaregiverSnapshot: null,
+        pendingConfirmationRequestedAt: null,
+        pendingConfirmationExpiresAt: null,
+        preHoldStatus: null,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+    });
+
+    if (declinedByFamily && declinedCaregiverUid) {
+      await sendPushNotification(
+        declinedCaregiverUid,
+        "Order declined",
+        "The family chose to wait for another caregiver. You can pick a new order now.",
+        "caregiver_assignment_declined",
+        { bookingId }
+      ).catch(() => {});
+    }
 
     return { success: true, bookingId };
   }

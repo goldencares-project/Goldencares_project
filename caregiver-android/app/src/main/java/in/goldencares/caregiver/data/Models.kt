@@ -5,6 +5,7 @@ data class CaregiverProfile(
     val name: String = "",
     val email: String = "",
     val phone: String = "",
+    val photoUrl: String = "",
     val role: String = "",
     val city: String = "",
     val experience: String = "",
@@ -76,4 +77,34 @@ data class CaregiverNotification(
     val title: String = "",
     val body: String = "",
     val read: Boolean = false,
+)
+
+data class SavedLocation(
+    val address: String = "",
+    val lat: Double = 0.0,
+    val lng: Double = 0.0,
+)
+
+data class PlacePrediction(
+    val placeId: String = "",
+    val description: String = "",
+)
+
+data class PendingConfirmation(
+    val bookingId: String = "",
+    val jobType: String = "",
+    val location: String = "",
+    val city: String = "",
+    val area: String = "",
+    val date: String = "",
+    val time: String = "",
+    val duration: String = "",
+    val priceInr: Int = 0,
+    val expiresAtMs: Long = 0L,
+)
+
+data class PickOrdersResult(
+    val canPickOrders: Boolean = true,
+    val pendingConfirmation: PendingConfirmation? = null,
+    val orders: List<PickOrder> = emptyList(),
 )

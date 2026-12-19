@@ -19,6 +19,7 @@ import { base44 } from "@/api/base44Client";
 import { auth as getAuthClient } from "@/api/firebaseClient";
 import StatusPill from "@/components/site/StatusPill";
 import BookingJourneyPanel from "@/components/booking/BookingJourneyPanel";
+import PendingCaregiverConfirmationCard from "@/components/booking/PendingCaregiverConfirmationCard";
 import { formatDate, formatDuration } from "@/lib/format";
 
 export const Route = createFileRoute("/_authed/account")({
@@ -480,6 +481,8 @@ function BookingsTab({ bookings, bookingCursor, loadingMore, loadMoreBookings, l
                         : "Cancel request"}
                   </button>
                 ) : null}
+
+                <PendingCaregiverConfirmationCard booking={booking} onChanged={onChanged} />
 
                 <BookingJourneyPanel booking={booking} onChanged={onChanged} />
               </li>
