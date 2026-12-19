@@ -1,30 +1,47 @@
 package `in`.goldencares.caregiver
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
+import android.location.LocationManager
 import android.os.Build
 import android.os.Bundle
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.draw.scale
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AccountBalanceWallet
-import androidx.compose.material.icons.filled.CalendarToday
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.rounded.AccountBalanceWallet
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -46,11 +63,14 @@ import `in`.goldencares.caregiver.data.CaregiverNotification
 import `in`.goldencares.caregiver.data.CaregiverProfile
 import `in`.goldencares.caregiver.data.CaregiverRepository
 import `in`.goldencares.caregiver.data.PayoutRecord
+import `in`.goldencares.caregiver.data.PendingConfirmation
 import `in`.goldencares.caregiver.data.PickOrder
+import `in`.goldencares.caregiver.data.SavedLocation
 import `in`.goldencares.caregiver.theme.GoldenCaresTheme
 import `in`.goldencares.caregiver.ui.AuthScreen
 import `in`.goldencares.caregiver.ui.EarningsScreen
 import `in`.goldencares.caregiver.ui.HomeOrdersScreen
+import `in`.goldencares.caregiver.ui.LocationPickerDialog
 import `in`.goldencares.caregiver.ui.OnboardingGateScreen
 import `in`.goldencares.caregiver.ui.ProfileScreen
 import `in`.goldencares.caregiver.ui.VisitsScreen
@@ -82,23 +102,55 @@ private fun CaregiverApp() {
 
     var profile by remember { mutableStateOf<CaregiverProfile?>(null) }
     var pickOrders by remember { mutableStateOf<List<PickOrder>>(emptyList()) }
+    var canPickOrders by remember { mutableStateOf(true) }
+    var pendingConfirmation by remember { mutableStateOf<PendingConfirmation?>(null) }
     var bookings by remember { mutableStateOf<List<CaregiverBooking>>(emptyList()) }
     var payouts by remember { mutableStateOf<List<PayoutRecord>>(emptyList()) }
     var notifications by remember { mutableStateOf<List<CaregiverNotification>>(emptyList()) }
+    var savedLocation by remember { mutableStateOf<SavedLocation?>(null) }
+    var showLocationDialog by remember { mutableStateOf(false) }
+    var promptedLocationThisSession by remember { mutableStateOf(false) }
     var selectedTab by remember { mutableIntStateOf(0) }
 
     val notifPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) {}
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {}
 
     LaunchedEffect(isSignedIn) {
-        if (isSignedIn && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
-                != PackageManager.PERMISSION_GRANTED
+        if (isSignedIn) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
             ) {
                 notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED
+            ) {
+                locationPermissionLauncher.launch(
+                    arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+                )
+            }
         }
+    }
+
+    fun getLastLocationCoords(): Pair<Double, Double>? {
+        val hasFine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val hasCoarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (!hasFine && !hasCoarse) return null
+        val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
+        val loc = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER)
+            .firstNotNullOfOrNull { provider -> runCatching { lm.getLastKnownLocation(provider) }.getOrNull() }
+        return loc?.let { it.latitude to it.longitude }
+    }
+
+    fun resolveActiveCoords(saved: SavedLocation? = savedLocation): Pair<Double, Double>? {
+        if (saved != null && (saved.lat != 0.0 || saved.lng != 0.0)) {
+            return saved.lat to saved.lng
+        }
+        return getLastLocationCoords()
     }
 
     fun showMessage(msg: String) {
@@ -112,10 +164,27 @@ private fun CaregiverApp() {
             profile = loadedProfile
             if (loadedProfile.role == "caregiver" && loadedProfile.activationComplete && loadedProfile.kycStatus == "verified") {
                 repo.syncFcmTokenBestEffort()
+                val loadedSavedLoc = repo.loadSavedLocation()
+                savedLocation = loadedSavedLoc
+                val gpsCoords = getLastLocationCoords()
+                if (loadedSavedLoc == null && gpsCoords == null && !promptedLocationThisSession) {
+                    promptedLocationThisSession = true
+                    showLocationDialog = true
+                }
+                val coords = resolveActiveCoords(loadedSavedLoc)
                 bookings = runCatching { repo.loadMyBookings() }.getOrDefault(emptyList())
-                pickOrders = if (loadedProfile.isApproved) {
-                    runCatching { repo.getPickOrders() }.getOrDefault(emptyList())
-                } else emptyList()
+                if (loadedProfile.isApproved) {
+                    val res = runCatching { repo.getPickOrders(coords?.first, coords?.second) }.getOrNull()
+                    if (res != null) {
+                        pickOrders = res.orders
+                        canPickOrders = res.canPickOrders
+                        pendingConfirmation = res.pendingConfirmation
+                    }
+                } else {
+                    pickOrders = emptyList()
+                    canPickOrders = false
+                    pendingConfirmation = null
+                }
                 payouts = runCatching { repo.loadPayoutHistory() }.getOrDefault(emptyList())
                 notifications = runCatching { repo.loadNotifications() }.getOrDefault(emptyList())
             }
@@ -130,6 +199,63 @@ private fun CaregiverApp() {
             profile = null
             loading = false
         }
+    }
+
+    // Live order feed: auto-refresh every 10s on Home tab + on incoming notification
+    LaunchedEffect(isSignedIn, selectedTab, profile?.isApproved, profile?.deletionStatus) {
+        val p = profile
+        if (isSignedIn && p != null && p.isApproved && p.deletionStatus != "scheduled" && selectedTab == 0) {
+            while (isActive) {
+                delay(10_000)
+                val coords = resolveActiveCoords()
+                runCatching { repo.getPickOrders(coords?.first, coords?.second) }
+                    .onSuccess { res ->
+                        pickOrders = res.orders
+                        canPickOrders = res.canPickOrders
+                        pendingConfirmation = res.pendingConfirmation
+                    }
+            }
+        }
+    }
+
+    // Faster 5s poll while waiting on user confirmation so assignment shows up immediately
+    LaunchedEffect(isSignedIn, pendingConfirmation?.bookingId) {
+        val pendingId = pendingConfirmation?.bookingId
+        if (isSignedIn && pendingId != null) {
+            while (isActive) {
+                delay(5_000)
+                val coords = resolveActiveCoords()
+                val res = runCatching { repo.getPickOrders(coords?.first, coords?.second) }.getOrNull()
+                if (res != null) {
+                    pickOrders = res.orders
+                    canPickOrders = res.canPickOrders
+                    pendingConfirmation = res.pendingConfirmation
+                    if (res.pendingConfirmation == null) {
+                        bookings = runCatching { repo.loadMyBookings() }.getOrDefault(bookings)
+                        break
+                    }
+                }
+            }
+        }
+    }
+
+    DisposableEffect(isSignedIn, profile?.isApproved, profile?.deletionStatus) {
+        val p = profile
+        val reg = if (isSignedIn && p != null && p.isApproved && p.deletionStatus != "scheduled") {
+            repo.observeNotifications {
+                scope.launch {
+                    val coords = resolveActiveCoords()
+                    runCatching { repo.getPickOrders(coords?.first, coords?.second) }
+                        .onSuccess { res ->
+                            pickOrders = res.orders
+                            canPickOrders = res.canPickOrders
+                            pendingConfirmation = res.pendingConfirmation
+                        }
+                    bookings = runCatching { repo.loadMyBookings() }.getOrDefault(bookings)
+                }
+            }
+        } else null
+        onDispose { reg?.remove() }
     }
 
     val googleSignInLauncher = rememberLauncherForActivityResult(
@@ -153,23 +279,35 @@ private fun CaregiverApp() {
     }
 
     Scaffold(
+        containerColor = androidx.compose.material3.MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         bottomBar = {
             val p = profile
-            if (isSignedIn && p != null && p.role == "caregiver" && p.activationComplete && p.kycStatus == "verified") {
-                NavigationBar {
+            if (isSignedIn && p != null && p.role == "caregiver" && p.activationComplete && p.kycStatus == "verified" && p.deletionStatus != "scheduled") {
+                NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
                     val items = listOf(
-                        "Home" to Icons.Default.Home,
-                        "Visits" to Icons.Default.CalendarToday,
-                        "Earnings" to Icons.Default.AccountBalanceWallet,
-                        "Profile" to Icons.Default.Person,
+                        "Home" to Icons.Rounded.Home,
+                        "Visits" to Icons.Rounded.CalendarMonth,
+                        "Earnings" to Icons.Rounded.AccountBalanceWallet,
+                        "Profile" to Icons.Rounded.Person,
                     )
                     items.forEachIndexed { idx, (label, icon) ->
+                        val selected = selectedTab == idx
+                        val iconScale by animateFloatAsState(
+                            targetValue = if (selected) 1.15f else 1f,
+                            animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+                            label = "navIconScale"
+                        )
                         NavigationBarItem(
-                            selected = selectedTab == idx,
+                            selected = selected,
                             onClick = { selectedTab = idx },
-                            icon = { Icon(icon, contentDescription = label) },
-                            label = { Text(label) }
+                            icon = { Icon(icon, contentDescription = label, modifier = Modifier.scale(iconScale)) },
+                            label = { Text(label) },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = MaterialTheme.colorScheme.primary,
+                                selectedTextColor = MaterialTheme.colorScheme.primary,
+                                indicatorColor = MaterialTheme.colorScheme.primaryContainer
+                            )
                         )
                     }
                 }
@@ -221,7 +359,7 @@ private fun CaregiverApp() {
                 profile!!.role != "caregiver" || !profile!!.activationComplete || profile!!.kycStatus != "verified" -> {
                     OnboardingGateScreen(
                         profile = profile!!,
-                        onRefresh = { scope.launch { reloadAll() } },
+                        onRefresh = { reloadAll() },
                         onSignOut = {
                             repo.signOut()
                             isSignedIn = false
@@ -231,17 +369,34 @@ private fun CaregiverApp() {
 
                 else -> {
                     val currentProfile = profile!!
+                    if (currentProfile.deletionStatus == "scheduled" && selectedTab != 3) {
+                        selectedTab = 3
+                    }
                     val activeBooking = bookings.firstOrNull {
                         it.status in listOf("in_progress", "confirmed", "upcoming", "completion_requested")
                     }
 
-                    when (selectedTab) {
-                        0 -> HomeOrdersScreen(
+                    AnimatedContent(
+                        targetState = selectedTab,
+                        transitionSpec = {
+                            val dir = if (targetState > initialState) 1 else -1
+                            (slideInHorizontally(spring(stiffness = Spring.StiffnessMediumLow)) { it / 4 * dir } + fadeIn()) togetherWith
+                                (slideOutHorizontally(spring(stiffness = Spring.StiffnessMediumLow)) { -it / 4 * dir } + fadeOut())
+                        },
+                        label = "tabTransition"
+                    ) { tab ->
+                        when (tab) {
+                            0 -> HomeOrdersScreen(
                             profile = currentProfile,
                             activeBooking = activeBooking,
+                            pendingConfirmation = pendingConfirmation,
+                            canPickOrders = canPickOrders,
                             pickOrders = pickOrders,
+                            savedLocation = savedLocation,
+                            hasGpsCoords = getLastLocationCoords() != null,
                             busy = busy,
                             onRefresh = { scope.launch { reloadAll() } },
+                            onOpenLocationDialog = { showLocationDialog = true },
                             onToggleAvailability = { next ->
                                 scope.launch {
                                     busy = true
@@ -257,9 +412,20 @@ private fun CaregiverApp() {
                                     busy = true
                                     runCatching {
                                         repo.pickOrder(bookingId)
-                                        showMessage("Order assigned to you!")
+                                        showMessage("Request sent! Waiting up to 7 min for user confirmation.")
                                         reloadAll()
                                     }.onFailure { showMessage(it.message ?: "Could not pick order") }
+                                    busy = false
+                                }
+                            },
+                            onCancelPendingConfirmation = { bookingId ->
+                                scope.launch {
+                                    busy = true
+                                    runCatching {
+                                        repo.cancelPendingConfirmation(bookingId)
+                                        showMessage("Order request cancelled.")
+                                        reloadAll()
+                                    }.onFailure { showMessage(it.message ?: "Could not cancel request") }
                                     busy = false
                                 }
                             },
@@ -341,14 +507,36 @@ private fun CaregiverApp() {
                             profile = currentProfile,
                             notifications = notifications,
                             busy = busy,
-                            onScheduleDeletion = {
+                            onUploadPhoto = { uri ->
                                 scope.launch {
                                     busy = true
                                     runCatching {
-                                        repo.scheduleDeletion()
-                                        showMessage("Account deletion scheduled")
+                                        repo.uploadProfilePhoto(context, uri)
+                                        showMessage("Profile photo updated")
                                         reloadAll()
-                                    }.onFailure { showMessage(it.message ?: "Could not schedule deletion") }
+                                    }.onFailure { showMessage(it.message ?: "Could not upload photo") }
+                                    busy = false
+                                }
+                            },
+                            onUpdateProfile = { name, city, exp, expYears, langs, avail ->
+                                scope.launch {
+                                    busy = true
+                                    runCatching {
+                                        repo.updateProfileDetails(name, city, exp, expYears, langs, avail)
+                                        showMessage("Profile updated")
+                                        reloadAll()
+                                    }.onFailure { showMessage(it.message ?: "Could not update profile") }
+                                    busy = false
+                                }
+                            },
+                            onScheduleDeletion = { feedback ->
+                                scope.launch {
+                                    busy = true
+                                    runCatching {
+                                        repo.scheduleDeletion(feedback)
+                                        showMessage("Account deactivated — deletion takes 2–3 weeks")
+                                        reloadAll()
+                                    }.onFailure { showMessage(it.message ?: "Could not deactivate account") }
                                     busy = false
                                 }
                             },
@@ -357,15 +545,52 @@ private fun CaregiverApp() {
                                     busy = true
                                     runCatching {
                                         repo.cancelDeletion()
-                                        showMessage("Account deletion cancelled")
+                                        showMessage("Account reactivated!")
                                         reloadAll()
-                                    }.onFailure { showMessage(it.message ?: "Could not cancel deletion") }
+                                    }.onFailure { showMessage(it.message ?: "Could not reactivate account") }
                                     busy = false
                                 }
                             },
                             onSignOut = {
                                 repo.signOut()
                                 isSignedIn = false
+                            }
+                        )
+                        }
+                    }
+
+                    if (showLocationDialog) {
+                        LocationPickerDialog(
+                            onDismiss = { showLocationDialog = false },
+                            onSearchPlaces = { q -> repo.searchPlaces(q) },
+                            onSelectPlace = { prediction ->
+                                scope.launch {
+                                    busy = true
+                                    runCatching {
+                                        val resolved = repo.resolvePlace(prediction.placeId)
+                                        repo.saveMyLocation(resolved.address, resolved.lat, resolved.lng)
+                                        savedLocation = resolved
+                                        showLocationDialog = false
+                                        showMessage("Location updated: ${resolved.address}")
+                                        reloadAll()
+                                    }.onFailure { showMessage(it.message ?: "Could not save location") }
+                                    busy = false
+                                }
+                            },
+                            onUseGpsNow = {
+                                scope.launch {
+                                    val gps = getLastLocationCoords()
+                                    if (gps != null) {
+                                        runCatching {
+                                            repo.saveMyLocation("GPS (${"%.4f".format(gps.first)}, ${"%.4f".format(gps.second)})", gps.first, gps.second)
+                                            savedLocation = SavedLocation("Current GPS location", gps.first, gps.second)
+                                            showMessage("Using GPS for nearest orders")
+                                            reloadAll()
+                                        }
+                                    } else {
+                                        showMessage("GPS not ready yet — turn on Location and tap Refresh")
+                                    }
+                                }
                             }
                         )
                     }

@@ -137,6 +137,13 @@ function normalizeWebBookingDraft(input, uid, bookingId) {
       throw new HttpsError("invalid-argument", `Missing booking detail: ${field}.`);
     }
   }
+  const phoneDigits = String(draft.phone || "").replace(/\D/g, "");
+  if (phoneDigits.length < 10 || phoneDigits.length > 15) {
+    throw new HttpsError(
+      "invalid-argument",
+      "Please enter a valid contact phone number so your caregiver can reach you."
+    );
+  }
   draft.payment_method = "online";
   draft.paymentStatus = "pending_payment";
   draft.paymentId = "";
@@ -220,6 +227,21 @@ exports.createRazorpayOrder = onCall(
         : bookingDoc.data() || {};
       if (booking.userId !== request.auth.uid) {
         throw new HttpsError("permission-denied", "This booking is not yours.");
+      }
+
+      if (!isWebDraft) {
+        let contactDigits = String(booking.phone || "").replace(/\D/g, "");
+        if (contactDigits.length < 10 || contactDigits.length > 15) {
+          const userSnap = await db.collection("users").doc(request.auth.uid).get();
+          const userPhone = userSnap.exists ? userSnap.data()?.phone : "";
+          contactDigits = String(userPhone || "").replace(/\D/g, "");
+        }
+        if (contactDigits.length < 10 || contactDigits.length > 15) {
+          throw new HttpsError(
+            "failed-precondition",
+            "Please add a valid contact phone number before placing your order."
+          );
+        }
       }
 
       if (booking.paymentStatus === "paid") {

@@ -35,3 +35,9 @@ playwright-report
 
 # Local link to a Base44 app, written by `base44 link`
 base44/.app.jsonc
+
+# Local Android SDK config
+**/local.properties
+caregiver-android/.gradle/
+caregiver-android/build/
+caregiver-android/app/build/
