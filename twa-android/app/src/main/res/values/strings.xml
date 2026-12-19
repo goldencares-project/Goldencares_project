@@ -1,0 +1,14 @@
+<resources>
+    <string name="assetStatements" translatable="false">
+        [{
+            "relation": ["delegate_permission/common.handle_all_urls"],
+            "target": {
+                "namespace": "android_app",
+                "package_name": "in.goldencares.app",
+                "sha256_cert_fingerprints": [
+                    "2F:AB:78:19:1D:86:12:20:55:A3:34:DF:DE:1B:BB:F7:26:E2:27:F7:E9:00:56:D9:21:03:D2:0D:3D:D5:B2:1B"
+                ]
+            }
+        }]
+    </string>
+</resources>
