@@ -1,4 +1,4 @@
-import { Banknote, CreditCard } from "lucide-react";
+import { Banknote, CreditCard, Phone } from "lucide-react";
 import ChoiceCard from "../ChoiceCard";
 import { getServicePriceInr } from "@/lib/serviceCatalog";
 import { COD_ENABLED } from "@/lib/paymentMethods";
@@ -15,6 +15,14 @@ export default function StepPayment({ form, setField }) {
         Pay online to place your request. We’ll confirm the companion and timing by phone after the payment is
         verified.
       </p>
+
+      <div className="mt-5 flex items-center gap-2.5 rounded-xl border border-border bg-secondary/40 px-4 py-3 text-[0.86rem] text-foreground">
+        <Phone className="h-4 w-4 shrink-0 text-primary" />
+        <span>
+          Contact number for your caregiver:{" "}
+          <strong>{form.phone || "Missing — add in Address step"}</strong>
+        </span>
+      </div>
 
       <div className="mt-6 grid gap-3 sm:grid-cols-2">
         <ChoiceCard

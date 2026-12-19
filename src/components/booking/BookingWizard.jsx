@@ -115,6 +115,7 @@ export default function BookingWizard({ initialService, initialDuration }) {
         if (!active) return;
         const addresses = Array.isArray(doc?.savedAddresses) ? doc.savedAddresses : [];
         const name = doc?.name || doc?.full_name || user.full_name || "";
+        const accountPhone = doc?.phone || user.phone || "";
         setAccountName(name);
         setSavedAddresses(addresses);
         const preferred =
@@ -126,6 +127,7 @@ export default function BookingWizard({ initialService, initialDuration }) {
             ...prev,
             ...fromAddress,
             full_name: fromAddress.full_name || prev.full_name || name || user.full_name || "",
+            phone: fromAddress.phone || prev.phone || accountPhone,
             email: fromAddress.email || prev.email || user.email || "",
             preferred_contact: fromAddress.preferred_contact || prev.preferred_contact || "Phone call",
           };
@@ -137,6 +139,7 @@ export default function BookingWizard({ initialService, initialDuration }) {
         setForm((prev) => ({
           ...prev,
           full_name: prev.full_name || user.full_name || "",
+          phone: prev.phone || user.phone || "",
           email: prev.email || user.email || "",
         }));
       });
