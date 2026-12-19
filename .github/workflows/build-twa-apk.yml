@@ -1,4 +1,4 @@
-name: Build TWA Android APK
+name: Build & Publish TWA Android
 
 on:
   push:
@@ -43,18 +43,42 @@ jobs:
             echo "TWA_KEYSTORE_PATH=${{ runner.temp }}/twa-release.jks" >> "$GITHUB_ENV"
           fi
 
-      - name: Build Debug and Signed Release APKs
+      - name: Build Debug APK, Signed Release APK, and Play Store AAB
         env:
           TWA_KEYSTORE_PASSWORD: ${{ secrets.TWA_KEYSTORE_PASSWORD }}
           TWA_KEY_ALIAS: ${{ secrets.TWA_KEY_ALIAS }}
           TWA_KEY_PASSWORD: ${{ secrets.TWA_KEY_PASSWORD }}
-        run: gradle assembleDebug assembleRelease
+        run: gradle assembleDebug assembleRelease bundleRelease
 
-      - name: Upload APK artifacts
+      - name: Upload APK and AAB artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: goldencares-twa-apks
+          name: goldencares-twa-builds
           path: |
             twa-android/app/build/outputs/apk/release/*.apk
             twa-android/app/build/outputs/apk/debug/*.apk
+            twa-android/app/build/outputs/bundle/release/*.aab
           retention-days: 30
+
+      - name: Check Play Console credentials
+        id: play_creds
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          PLAY_SA: ${{ secrets.PLAY_STORE_SERVICE_ACCOUNT_JSON }}
+        run: |
+          if [ -n "$PLAY_SA" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "PLAY_STORE_SERVICE_ACCOUNT_JSON secret not set; skipping Play Console upload."
+          fi
+
+      - name: Upload AAB to Google Play Console (internal track)
+        if: steps.play_creds.outputs.enabled == 'true'
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.PLAY_STORE_SERVICE_ACCOUNT_JSON }}
+          packageName: in.goldencares.app
+          releaseFiles: twa-android/app/build/outputs/bundle/release/*.aab
+          track: internal
+          status: completed

@@ -3,6 +3,10 @@ name: Deploy Production (main)
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "twa-android/**"
+      - ".github/workflows/build-twa-apk.yml"
+      - "**.md"
   workflow_dispatch:
 
 permissions:
@@ -28,6 +32,20 @@ jobs:
         with:
           fetch-depth: 2
 
+      - name: Detect changed targets
+        id: changes
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "web=true" >> "$GITHUB_OUTPUT"
+            echo "firestore=true" >> "$GITHUB_OUTPUT"
+            echo "functions=true" >> "$GITHUB_OUTPUT"
+          else
+            CHANGED=$(git diff --name-only HEAD~1 HEAD)
+            echo "$CHANGED" | grep -qE '^(src/|public/|index\.html|package(-lock)?\.json|apphosting\.yaml|vite\.config\.js|firebase\.json)' && echo "web=true" >> "$GITHUB_OUTPUT" || echo "web=false" >> "$GITHUB_OUTPUT"
+            echo "$CHANGED" | grep -qE '^(firestore\.rules|firestore\.indexes\.json|storage\.rules|firebase\.json)' && echo "firestore=true" >> "$GITHUB_OUTPUT" || echo "firestore=false" >> "$GITHUB_OUTPUT"
+            echo "$CHANGED" | grep -qE '^functions/' && echo "functions=true" >> "$GITHUB_OUTPUT" || echo "functions=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -36,35 +54,34 @@ jobs:
       - name: Install dependencies
         run: |
           npm ci
-          npm ci --prefix functions
+          if [ "${{ steps.changes.outputs.functions }}" = "true" ]; then
+            npm ci --prefix functions
+          fi
 
       - name: Lint, test, and build
         run: |
           npm run lint
           npm test
-          npm run build
+          if [ "${{ steps.changes.outputs.web }}" = "true" ]; then
+            npm run build
+          fi
 
       - name: Authenticate to GCP
+        if: steps.changes.outputs.web == 'true' || steps.changes.outputs.firestore == 'true' || steps.changes.outputs.functions == 'true'
         uses: google-github-actions/auth@v2
         with:
           credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
 
-      - name: Deploy Firestore and App Hosting
-        run: npx --yes firebase-tools@15 deploy --only firestore,apphosting --project golden-care-d4863 --non-interactive
+      - name: Deploy Firestore & Storage rules
+        if: steps.changes.outputs.firestore == 'true'
+        run: npx --yes firebase-tools@15 deploy --only firestore,storage --project golden-care-d4863 --non-interactive
 
-      - name: Check if functions changed
-        id: fn_changes
-        run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-          elif git diff --name-only HEAD~1 HEAD -- functions/ | grep -q .; then
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-          fi
+      - name: Deploy App Hosting
+        if: steps.changes.outputs.web == 'true'
+        run: npx --yes firebase-tools@15 deploy --only apphosting --project golden-care-d4863 --non-interactive
 
       - name: Deploy Cloud Functions in batches
-        if: steps.fn_changes.outputs.changed == 'true'
+        if: steps.changes.outputs.functions == 'true'
         run: |
           mapfile -t FUNCS < <(node -e '
             const fn = require("./functions/index.js");
