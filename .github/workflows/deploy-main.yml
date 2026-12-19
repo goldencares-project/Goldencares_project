@@ -5,7 +5,9 @@ on:
     branches: [main]
     paths-ignore:
       - "twa-android/**"
+      - "caregiver-android/**"
       - ".github/workflows/build-twa-apk.yml"
+      - ".github/workflows/build-caregiver-apk.yml"
       - "**.md"
   workflow_dispatch:
 

@@ -1,0 +1,122 @@
+{
+  "project_info": {
+    "project_number": "143097198020",
+    "project_id": "golden-care-d4863",
+    "storage_bucket": "golden-care-d4863.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:143097198020:android:d87719bd3960d5275b2091",
+        "android_client_info": {
+          "package_name": "com.golden.goldencare"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "143097198020-1ivjfkpcltpl2n04s4mlvplpdalqprh8.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.golden.goldencare",
+            "certificate_hash": "66748e476f18242d50da65aa60f20e4f539e5df4"
+          }
+        },
+        {
+          "client_id": "143097198020-50vvf2teo8p3psn21ep48uqismgjla2b.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.golden.goldencare",
+            "certificate_hash": "dbf48512180127147b70b629f94601829325338c"
+          }
+        },
+        {
+          "client_id": "143097198020-a1ai4cljtv2pbun8vtbn6m6rckjobd6a.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.golden.goldencare",
+            "certificate_hash": "3b5a0f8f55ed929b9b1e182723fe1b5471fef600"
+          }
+        },
+        {
+          "client_id": "143097198020-j7n3gav12ov6d89n601j8tmhj1oqksr1.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.golden.goldencare",
+            "certificate_hash": "fb3c4f32e972c50d9e734423bb5177983971fcae"
+          }
+        },
+        {
+          "client_id": "143097198020-p5tg6oo3q1f2fr561m8l5bb1vp81jina.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.golden.goldencare",
+            "certificate_hash": "6ca3b987d21985eb9e2422e93034c484e9fdc837"
+          }
+        },
+        {
+          "client_id": "143097198020-v96d8buj69sj99fpls0u9q2panfl5ovb.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyD0hNMRDfRO9X1rJ1Vw1d_ut-adYLgjfdI"
+        },
+        {
+          "current_key": "AIzaSyBTcJz1oMYeSvWuKnIlrNTtnuzKaqTlgPQ"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "143097198020-v96d8buj69sj99fpls0u9q2panfl5ovb.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:143097198020:android:38744104c98ab5045b2091",
+        "android_client_info": {
+          "package_name": "in.goldencares.caregiver"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "143097198020-6u1i72mg6s6p08kdvj4aumqebq4ut004.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "in.goldencares.caregiver",
+            "certificate_hash": "551f774a02067b42a0cf8ad41d1d644bdfc1cc93"
+          }
+        },
+        {
+          "client_id": "143097198020-v96d8buj69sj99fpls0u9q2panfl5ovb.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyD0hNMRDfRO9X1rJ1Vw1d_ut-adYLgjfdI"
+        },
+        {
+          "current_key": "AIzaSyBTcJz1oMYeSvWuKnIlrNTtnuzKaqTlgPQ"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "143097198020-v96d8buj69sj99fpls0u9q2panfl5ovb.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
