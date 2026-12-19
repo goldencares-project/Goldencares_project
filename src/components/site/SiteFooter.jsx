@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { Clock, Mail, MapPin } from "lucide-react";
+import { Clock, Download, Mail, MapPin } from "lucide-react";
 import { CITIES, CONTACT, DISCLAIMER, NAV } from "@/lib/site";
 import { useLiveServices } from "@/lib/serviceCatalog";
 import Brand from "./Brand";
@@ -116,6 +116,14 @@ export default function SiteFooter() {
             <div className="mt-5 flex flex-col gap-2">
               <CallAction className="border border-primary-foreground/20 px-4 py-2.5 text-primary-foreground hover:border-primary-foreground/50" />
               <WhatsAppAction className="border border-primary-foreground/20 px-4 py-2.5 text-primary-foreground hover:border-primary-foreground/50" />
+              <a
+                href="/downloads/goldencares.apk"
+                download="GoldenCares.apk"
+                className="inline-flex items-center justify-center gap-2 rounded-full border border-primary-foreground/20 px-4 py-2.5 text-[0.86rem] font-semibold text-primary-foreground transition-colors hover:border-primary-foreground/50"
+              >
+                <Download className="h-4 w-4" aria-hidden="true" />
+                Download Android App
+              </a>
             </div>
           </div>
         </div>
