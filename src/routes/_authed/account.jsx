@@ -88,10 +88,12 @@ function AccountPage() {
         { userId: user.id },
         { sort: "-createdAt", limit: 50 },
       ),
-      base44.entities.CaregiverApplication.filter(
-        { email: user.email },
-        { limit: 1 },
-      ),
+      user.email
+        ? base44.entities.CaregiverApplication.filter(
+            { email: user.email.toLowerCase() },
+            { limit: 1 },
+          ).catch(() => ({ items: [] }))
+        : Promise.resolve({ items: [] }),
       base44.entities.User.get(user.id).catch(() => null),
       base44.entities.PaymentAttempt.filter(
         { userId: user.id },

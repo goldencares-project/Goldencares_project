@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { base44 } from "@/api/base44Client";
+import { useAuth } from "@/lib/AuthContext";
 import { CITIES } from "@/lib/site";
 import { isValidPhoneNumber } from "@/lib/validation";
 import { ArrowRight, Check, Loader2 } from "lucide-react";
@@ -7,6 +8,7 @@ import { ArrowRight, Check, Loader2 } from "lucide-react";
 const SLOTS = ["Any time", "Morning (8–11 am)", "Afternoon (12–4 pm)", "Evening (4–8 pm)"];
 
 export default function CallbackForm() {
+  const { user } = useAuth();
   const [form, setForm] = useState({ full_name: "", phone: "", city: "", preferred_time: SLOTS[0] });
   const [state, setState] = useState("idle");
   const [error, setError] = useState("");
@@ -23,6 +25,7 @@ export default function CallbackForm() {
     setState("saving");
     try {
       await base44.entities.BookingRequest.create({
+        ...(user?.id ? { userId: user.id } : {}),
         request_type: "callback",
         service_name: "Callback request",
         full_name: form.full_name,
